@@ -27,6 +27,8 @@ module BSOPTS
   SPI_GETWORKAREA  = 0x0030
   SW_RESTORE       = 9
   GW_HWNDNEXT      = 2
+  SM_CXSCREEN      = 0
+  SM_CYSCREEN      = 1
 
   @config = nil
   @work_area = nil
@@ -37,7 +39,7 @@ module BSOPTS
   #--------------------------------------------------------------------------
   # Win32 helpers
   #--------------------------------------------------------------------------
-  module BSWin32
+  module Win32
     GET_ACTIVE_WINDOW              = Win32API.new("user32", "GetActiveWindow", "", "I")
     GET_FOREGROUND_WINDOW          = Win32API.new("user32", "GetForegroundWindow", "", "I")
     GET_TOP_WINDOW                 = Win32API.new("user32", "GetTopWindow", "I", "I")
@@ -61,37 +63,37 @@ module BSOPTS
     end
 
     def load_config
-      cfg = DEFAULTS.dup
+      config = DEFAULTS.dup
 
       if File.exist?(config_path)
         File.open(config_path, "rb") do |file|
           file.each_line do |line|
             line = line.strip
-            next if line.empty? || line[0, 1] == "#"
+            next if line.empty? || line.start_with?("#")
 
             key, value = line.split("=", 2)
 
             case key.strip
             when "resolution"
-              cfg[:resolution] = value.strip
+              config[:resolution] = value.strip
             when "fullscreen"
-              cfg[:fullscreen] = (value.to_i != 0)
+              config[:fullscreen] = (value.to_i != 0)
             when "bgm"
-              cfg[:bgm] = value.to_i
+              config[:bgm] = value.to_i
             when "bgs"
-              cfg[:bgs] = value.to_i
+              config[:bgs] = value.to_i
             when "me"
-              cfg[:me] = value.to_i
+              config[:me] = value.to_i
             when "se"
-              cfg[:se] = value.to_i
+              config[:se] = value.to_i
             when "always_dash"
-              cfg[:always_dash] = (value.to_i != 0)
+              config[:always_dash] = (value.to_i != 0)
             end
           end
         end
       end
 
-      cfg
+      config
     end
 
     def save_config
@@ -130,7 +132,7 @@ module BSOPTS
       return @work_area if @work_area
 
       buffer = [0, 0, 0, 0].pack("l4")
-      BSWin32::SYSTEM_PARAMETERS_INFO.call(SPI_GETWORKAREA, 0, buffer, 0)
+      Win32::SYSTEM_PARAMETERS_INFO.call(SPI_GETWORKAREA, 0, buffer, 0)
       @work_area = buffer.unpack("l4")
     end
 
@@ -209,12 +211,12 @@ module BSOPTS
       return false if handle == 0
 
       buffer = [0].pack("L")
-      BSWin32::GET_WINDOW_THREAD_PROCESS_ID.call(handle, buffer)
-      pid = buffer.unpack("L")[0]
-      return false if pid != BSWin32::GET_CURRENT_PROCESS_ID.call
+      Win32::GET_WINDOW_THREAD_PROCESS_ID.call(handle, buffer)
+      pid, = buffer.unpack("L")
+      return false if pid != Win32::GET_CURRENT_PROCESS_ID.call
 
       name = "\0" * 256
-      length = BSWin32::GET_CLASS_NAME.call(handle, name, 256)
+      length = Win32::GET_CLASS_NAME.call(handle, name, 256)
 
       name[0, length] == "RGSS Player"
     end
@@ -222,20 +224,20 @@ module BSOPTS
     def find_window
       return @window_handle if @window_handle != 0 && process_window?(@window_handle)
 
-      [BSWin32::GET_ACTIVE_WINDOW.call, BSWin32::GET_FOREGROUND_WINDOW.call].each do |handle|
+      [Win32::GET_ACTIVE_WINDOW.call, Win32::GET_FOREGROUND_WINDOW.call].each do |handle|
         if process_window?(handle)
           @window_handle = handle
           return handle
         end
       end
 
-      handle = BSWin32::GET_TOP_WINDOW.call(0)
+      handle = Win32::GET_TOP_WINDOW.call(0)
       while handle != 0
         if process_window?(handle)
           @window_handle = handle
           return handle
         end
-        handle = BSWin32::GET_WINDOW.call(handle, GW_HWNDNEXT)
+        handle = Win32::GET_WINDOW.call(handle, GW_HWNDNEXT)
       end
 
       0
@@ -248,45 +250,45 @@ module BSOPTS
     end
 
     def set_client_size(handle, client_width, client_height)
-      BSWin32::SHOW_WINDOW.call(handle, SW_RESTORE)
-      window = get_rect(BSWin32::GET_WINDOW_RECT, handle)
-      client = get_rect(BSWin32::GET_CLIENT_RECT, handle)
+      Win32::SHOW_WINDOW.call(handle, SW_RESTORE)
+      win_left, win_top, win_right, win_bottom = get_rect(Win32::GET_WINDOW_RECT, handle)
+      _, _, client_right, client_bottom = get_rect(Win32::GET_CLIENT_RECT, handle)
 
-      border_width = (window[2] - window[0]) - client[2]
-      border_height = (window[3] - window[1]) - client[3]
-      area = work_area
+      border_width = (win_right - win_left) - client_right
+      border_height = (win_bottom - win_top) - client_bottom
+      area_left, area_top, area_right, area_bottom = work_area
       window_width = client_width + border_width
       window_height = client_height + border_height
-      x = area[0] + (area[2] - area[0] - window_width) / 2
-      y = area[1] + (area[3] - area[1] - window_height) / 2
-      BSWin32::SET_WINDOW_POS.call(handle, 0, x, y, window_width, window_height,
-                                   SWP_NOZORDER | SWP_NOACTIVATE)
+      x = area_left + (area_right - area_left - window_width) / 2
+      y = area_top + (area_bottom - area_top - window_height) / 2
+      Win32::SET_WINDOW_POS.call(handle, 0, x, y, window_width, window_height,
+                                 SWP_NOZORDER | SWP_NOACTIVATE)
     end
 
     def apply_fullscreen(handle)
       if @fullscreen_saved.nil?
-        rect = get_rect(BSWin32::GET_WINDOW_RECT, handle)
-        style = BSWin32::GET_WINDOW_LONG.call(handle, GWL_STYLE)
-        exstyle = BSWin32::GET_WINDOW_LONG.call(handle, GWL_EXSTYLE)
+        rect = get_rect(Win32::GET_WINDOW_RECT, handle)
+        style = Win32::GET_WINDOW_LONG.call(handle, GWL_STYLE)
+        exstyle = Win32::GET_WINDOW_LONG.call(handle, GWL_EXSTYLE)
         @fullscreen_saved = [style, exstyle, rect]
       end
-      BSWin32::SET_WINDOW_LONG.call(handle, GWL_STYLE, WS_POPUP | WS_VISIBLE)
-      BSWin32::SET_WINDOW_LONG.call(handle, GWL_EXSTYLE, 0)
-      width = BSWin32::GET_SYSTEM_METRICS.call(0)
-      height = BSWin32::GET_SYSTEM_METRICS.call(1)
-      BSWin32::SET_WINDOW_POS.call(handle, 0, 0, 0, width, height,
-                                   SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW)
+      Win32::SET_WINDOW_LONG.call(handle, GWL_STYLE, WS_POPUP | WS_VISIBLE)
+      Win32::SET_WINDOW_LONG.call(handle, GWL_EXSTYLE, 0)
+      width = Win32::GET_SYSTEM_METRICS.call(SM_CXSCREEN)
+      height = Win32::GET_SYSTEM_METRICS.call(SM_CYSCREEN)
+      Win32::SET_WINDOW_POS.call(handle, 0, 0, 0, width, height,
+                                 SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW)
     end
 
     def restore_from_fullscreen(handle)
       return if @fullscreen_saved.nil?
 
-      style, exstyle, rect = @fullscreen_saved
-      BSWin32::SET_WINDOW_LONG.call(handle, GWL_STYLE, style)
-      BSWin32::SET_WINDOW_LONG.call(handle, GWL_EXSTYLE, exstyle)
-      BSWin32::SET_WINDOW_POS.call(handle, 0, rect[0], rect[1],
-                                   rect[2] - rect[0], rect[3] - rect[1],
-                                   SWP_NOZORDER | SWP_FRAMECHANGED)
+      style, exstyle, (left, top, right, bottom) = @fullscreen_saved
+      Win32::SET_WINDOW_LONG.call(handle, GWL_STYLE, style)
+      Win32::SET_WINDOW_LONG.call(handle, GWL_EXSTYLE, exstyle)
+      Win32::SET_WINDOW_POS.call(handle, 0, left, top,
+                                 right - left, bottom - top,
+                                 SWP_NOZORDER | SWP_FRAMECHANGED)
       @fullscreen_saved = nil
     end
 
@@ -391,18 +393,20 @@ end
 # Options window
 #==============================================================================
 class Window_BSOptions < Window_Command
-  COMMAND_KEYS = [
-    "options.display.mode",
-    "options.display.resolution",
-    "options.gameplay.dash",
-    "options.audio.bgm",
-    "options.audio.bgs",
-    "options.audio.me",
-    "options.audio.se",
-    "options.reset"
+  COMMANDS = [
+    [:fullscreen,  "options.display.mode"],
+    [:resolution,  "options.display.resolution"],
+    [:always_dash, "options.gameplay.dash"],
+    [:bgm,         "options.audio.bgm"],
+    [:bgs,         "options.audio.bgs"],
+    [:me,          "options.audio.me"],
+    [:se,          "options.audio.se"],
+    [:reset,       "options.reset"]
   ]
 
   VOLUME_KEYS = [:bgm, :bgs, :me, :se]
+  ITEM_PADDING = 4
+  COLUMN_GAP = 8
 
   def initialize(x, y, font)
     @custom_font = font
@@ -412,25 +416,17 @@ class Window_BSOptions < Window_Command
   end
 
   def window_width
-    calculate_layout
-
-    width = [super * 2, @window_width].max
-    if width != @window_width
-      @window_width = width
-      contents_width = width - standard_padding * 2
-      @value_width = contents_width - 4 - @label_width - 8
-    end
-
-    width
+    calculate_layout(super * 2)
+    @window_width
   end
 
-  def calculate_layout
+  def calculate_layout(min_width)
     return if @layout_ready
 
     bitmap = Bitmap.new(1, 1)
     bitmap.font = @custom_font
 
-    labels = @list.map { |item| item[:name].to_s }
+    labels = @list.map { |command| command[:name].to_s }
     values = BSOPTS::RESOLUTIONS.map { |resolution| resolution.sub("x", " x ") }
     values << BSOPTS::TEXT["options.display.mode.fullscreen"]
     values << BSOPTS::TEXT["options.display.mode.window"]
@@ -438,18 +434,20 @@ class Window_BSOptions < Window_Command
     values << BSOPTS::TEXT["common.off"]
     values << "100%"
 
-    @label_width = labels.map { |text| bitmap.text_size(text).width }.max + 4
-    @value_width = values.map { |text| bitmap.text_size(text).width }.max + 4
+    @label_width = labels.map { |text| bitmap.text_size(text).width }.max + ITEM_PADDING
+    value_width = values.map { |text| bitmap.text_size(text).width }.max + ITEM_PADDING
 
     bitmap.dispose
 
-    @window_width = standard_padding * 2 + 4 + @label_width + 8 + @value_width
+    fixed_width = standard_padding * 2 + ITEM_PADDING + @label_width + COLUMN_GAP
+    @window_width = [min_width, fixed_width + value_width].max
+    @value_width = @window_width - fixed_width
     @layout_ready = true
   end
 
   def make_command_list
-    COMMAND_KEYS.each_with_index do |key, index|
-      add_command(BSOPTS::TEXT[key], index)
+    COMMANDS.each do |symbol, key|
+      add_command(BSOPTS::TEXT[key], symbol)
     end
   end
 
@@ -458,21 +456,22 @@ class Window_BSOptions < Window_Command
 
     contents.font = @custom_font
     change_color(normal_color)
-    draw_text(rect.x + 4, rect.y, @label_width, line_height, command_name(index))
-    draw_text(rect.x + 4 + @label_width + 8, rect.y,
+    draw_text(rect.x + ITEM_PADDING, rect.y, @label_width, line_height, command_name(index))
+    draw_text(rect.x + ITEM_PADDING + @label_width + COLUMN_GAP, rect.y,
               @value_width, line_height, value_text(index), 2)
   end
 
   def value_text(index)
-    case index
-    when 0
+    symbol = command_symbol(index)
+    case symbol
+    when :fullscreen
       BSOPTS::TEXT[BSOPTS.config[:fullscreen] ? "options.display.mode.fullscreen" : "options.display.mode.window"]
-    when 1
+    when :resolution
       BSOPTS.resolution_label
-    when 2
+    when :always_dash
       BSOPTS::TEXT[BSOPTS.config[:always_dash] ? "common.on" : "common.off"]
-    when 3..6
-      "#{BSOPTS.config[VOLUME_KEYS[index - 3]]}%"
+    when *VOLUME_KEYS
+      "#{BSOPTS.config[symbol]}%"
     else
       ""
     end
@@ -485,19 +484,19 @@ class Window_BSOptions < Window_Command
     cursor_down(true) if Input.repeat?(:DOWN)
     cursor_up(true) if Input.repeat?(:UP)
 
-    if @index <= 2
-      adjust_value(1) if Input.trigger?(:RIGHT)
-      adjust_value(-1) if Input.trigger?(:LEFT)
-    else
+    if VOLUME_KEYS.include?(current_symbol)
       adjust_value(1) if Input.repeat?(:RIGHT)
       adjust_value(-1) if Input.repeat?(:LEFT)
+    else
+      adjust_value(1) if Input.trigger?(:RIGHT)
+      adjust_value(-1) if Input.trigger?(:LEFT)
     end
 
     Sound.play_cursor if @index != last_index
   end
 
   def process_ok
-    if @index == COMMAND_KEYS.length - 1
+    if current_symbol == :reset
       Sound.play_ok
       BSOPTS.reset
       refresh
@@ -507,18 +506,19 @@ class Window_BSOptions < Window_Command
   end
 
   def adjust_value(direction)
-    case @index
-    when 0
+    symbol = current_symbol
+    case symbol
+    when :fullscreen
       BSOPTS.toggle_fullscreen
       Sound.play_cursor
-    when 1
+    when :resolution
       BSOPTS.cycle_resolution(direction)
       Sound.play_cursor
-    when 2
+    when :always_dash
       BSOPTS.toggle_setting(:always_dash)
       Sound.play_cursor
-    when 3..6
-      Sound.play_cursor if BSOPTS.change_volume(VOLUME_KEYS[@index - 3], direction * 5)
+    when *VOLUME_KEYS
+      Sound.play_cursor if BSOPTS.change_volume(symbol, direction * 5)
     else
       return
     end
@@ -607,7 +607,7 @@ class Window_MenuCommand
   def make_command_list
     bs_options_make_command_list
 
-    index = @list.index { |item| item[:symbol] == :save }
+    index = @list.index { |command| command[:symbol] == :save }
 
     @list.insert(index,
                  {:name => BSOPTS::TEXT["options.label.menu"], :symbol => :bs_options,
@@ -673,13 +673,13 @@ class Window_CombatLog < Window_Selectable
 
   def draw_horz_line(y)
     line_y = y + line_height / 2 - 1
-    contents.fill_rect(4, line_y, contents_width - 8, 2, line_colour)
+    contents.fill_rect(4, line_y, contents_width - 8, 2, line_color)
   end
 
-  def line_colour
-    colour = text_color(0)
-    colour.alpha = 48
-    colour
+  def line_color
+    color = text_color(0)
+    color.alpha = 48
+    color
   end
 
   def cursor_down(wrap = false)
@@ -775,11 +775,11 @@ class Window_ActorCommand
 
   # Keep late-added commands, such as weapon change, on later pages.
   def custom_visible_line_number
-    boundary = @list.index { |command| command[:symbol] == :escape }
-    count = boundary ? boundary + 1 : @list.size
+    escape_index = @list.index { |command| command[:symbol] == :escape }
+    count = escape_index ? escape_index + 1 : @list.size
     rows = count / col_max + (count % col_max > 0 ? 1 : 0)
-    rows = [BattleCommand_Custom::ACTOR_ROW[0], rows].max
-    [BattleCommand_Custom::ACTOR_ROW[1], rows].min
+    min_rows, max_rows = BattleCommand_Custom::ACTOR_ROW
+    [[rows, min_rows].max, max_rows].min
   end
 
   def cursor_down(wrap = false)
