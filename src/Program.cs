@@ -205,7 +205,7 @@ internal static class Program
     {
         return language switch
         {
-            "zh" => "简体中文",
+            "zh" => "中文",
             "ja" => "日本語",
             "en" => "English",
             _ => "—",
