@@ -9,26 +9,26 @@ internal sealed class InstallerForm : Form
     private const string BlogUrl = "https://blog.yuki.sh";
     private const string RepositoryUrl = "https://github.com/xueelf/BlackSoulsQoLPatch";
 
-    private readonly string _gameDir = AppContext.BaseDirectory;
-    private readonly string _archivePath;
-    private readonly string _backupPath;
-    private readonly Label _gameValue;
-    private readonly Label _platformValue;
-    private readonly Label _languageValue;
-    private readonly Label _statusValue;
-    private readonly Button _installButton;
-    private readonly Button _uninstallButton;
-    private readonly Label _message;
-    private readonly ProgressBar _progress;
-    private readonly Font _footerFont;
-    private readonly Image _coverImage;
-    private readonly bool _detected;
-    private bool _busy;
+    private readonly string gameDir = AppContext.BaseDirectory;
+    private readonly string archivePath;
+    private readonly string backupPath;
+    private readonly Label gameValueLabel;
+    private readonly Label platformValueLabel;
+    private readonly Label languageValueLabel;
+    private readonly Label statusValueLabel;
+    private readonly Button installButton;
+    private readonly Button uninstallButton;
+    private readonly Label messageLabel;
+    private readonly ProgressBar progressBar;
+    private readonly Font footerFont;
+    private readonly Image coverImage;
+    private readonly bool detected;
+    private bool busy;
 
     public InstallerForm()
     {
-        _archivePath = Path.Combine(_gameDir, "Game.rgss3a");
-        _backupPath = _archivePath + Program.BackupSuffix;
+        archivePath = Path.Combine(gameDir, "Game.rgss3a");
+        backupPath = archivePath + Program.BackupSuffix;
 
         Text = Program.ProductName;
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -41,68 +41,61 @@ internal sealed class InstallerForm : Form
         ClientSize = new Size(420, 626);
         Font = SystemFonts.MessageBoxFont;
 
-        _coverImage = LoadCover();
-        var cover = new PictureBox
+        coverImage = LoadCover();
+        var coverBox = new PictureBox
         {
             Location = new Point(16, 12),
             Size = new Size(388, 291),
             SizeMode = PictureBoxSizeMode.Zoom,
             BorderStyle = BorderStyle.FixedSingle,
-            Image = _coverImage,
+            Image = coverImage,
         };
-        Controls.Add(cover);
+        Controls.Add(coverBox);
 
-        var info = new TableLayoutPanel
+        var infoTable = new TableLayoutPanel
         {
             Location = new Point(16, 316),
             Size = new Size(388, 88),
             ColumnCount = 2,
-            RowCount = 4,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
         };
-        string[] captions =
-        {
-            Program.T("installer.gui.game"),
-            Program.T("installer.gui.platform"),
-            Program.T("installer.gui.language"),
-            Program.T("installer.gui.status"),
-        };
+        string gameCaption = Program.T("installer.gui.game");
+        string platformCaption = Program.T("installer.gui.platform");
+        string languageCaption = Program.T("installer.gui.language");
+        string statusCaption = Program.T("installer.gui.status");
+        string[] captions = { gameCaption, platformCaption, languageCaption, statusCaption };
         int captionWidth = captions.Max(caption => TextRenderer.MeasureText(caption, Font).Width) + 4;
-        info.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, captionWidth));
-        info.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        for (int i = 0; i < 4; i++)
-        {
-            info.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
-        }
+        infoTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, captionWidth));
+        infoTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
 
-        _gameValue = AddInfoRow(info, 0, captions[0]);
-        _platformValue = AddInfoRow(info, 1, captions[1]);
-        _languageValue = AddInfoRow(info, 2, captions[2]);
-        _statusValue = AddInfoRow(info, 3, captions[3]);
-        Controls.Add(info);
+        gameValueLabel = AddInfoRow(infoTable, gameCaption);
+        platformValueLabel = AddInfoRow(infoTable, platformCaption);
+        languageValueLabel = AddInfoRow(infoTable, languageCaption);
+        statusValueLabel = AddInfoRow(infoTable, statusCaption);
+        Controls.Add(infoTable);
 
-        _installButton = new Button
+        installButton = new Button
         {
             Location = new Point(16, 416),
             Size = new Size(388, 34),
             TextAlign = ContentAlignment.MiddleCenter,
             UseVisualStyleBackColor = true,
         };
-        _installButton.Click += async (_, _) => await RunOperationAsync(true);
-        Controls.Add(_installButton);
+        installButton.Click += async (_, _) => await RunOperationAsync(true);
+        Controls.Add(installButton);
 
-        _uninstallButton = new Button
+        uninstallButton = new Button
         {
             Location = new Point(16, 458),
             Size = new Size(388, 34),
             TextAlign = ContentAlignment.MiddleCenter,
             UseVisualStyleBackColor = true,
         };
-        _uninstallButton.Click += async (_, _) => await RunOperationAsync(false);
-        Controls.Add(_uninstallButton);
+        uninstallButton.Click += async (_, _) => await RunOperationAsync(false);
+        Controls.Add(uninstallButton);
 
-        _message = new Label
+        messageLabel = new Label
         {
             Location = new Point(16, 502),
             Size = new Size(388, 66),
@@ -110,9 +103,9 @@ internal sealed class InstallerForm : Form
             TextAlign = ContentAlignment.TopLeft,
             UseMnemonic = false,
         };
-        Controls.Add(_message);
+        Controls.Add(messageLabel);
 
-        _progress = new ProgressBar
+        progressBar = new ProgressBar
         {
             Location = new Point(16, 572),
             Size = new Size(388, 14),
@@ -120,14 +113,14 @@ internal sealed class InstallerForm : Form
             MarqueeAnimationSpeed = 30,
             Visible = false,
         };
-        Controls.Add(_progress);
+        Controls.Add(progressBar);
 
-        _footerFont = new Font(Font.FontFamily, 7.5F);
+        footerFont = new Font(Font.FontFamily, 7.5F);
         var authorLink = new LinkLabel
         {
             Text = "Copyright © 2026 Yuki",
             AutoSize = true,
-            Font = _footerFont,
+            Font = footerFont,
             LinkBehavior = LinkBehavior.AlwaysUnderline,
             Location = new Point(16, 594),
         };
@@ -141,66 +134,49 @@ internal sealed class InstallerForm : Form
         {
             Text = versionText,
             AutoSize = true,
-            Font = _footerFont,
+            Font = footerFont,
             LinkBehavior = LinkBehavior.AlwaysUnderline,
         };
         versionLink.Location = new Point(
-            16 + 388 - TextRenderer.MeasureText(versionText, _footerFont).Width,
+            16 + 388 - TextRenderer.MeasureText(versionText, footerFont).Width,
             594);
         versionLink.LinkClicked += (_, _) => OpenUrl(RepositoryUrl);
         Controls.Add(versionLink);
 
-        var inspection = Program.InspectGame(_gameDir, _archivePath);
-        _detected = inspection.Detected;
-        if (_detected)
+        var inspection = Program.InspectGame(gameDir, archivePath);
+        detected = inspection.Detected;
+        if (detected)
         {
-            _gameValue.Text = inspection.Name;
-            _platformValue.Text = inspection.Platform;
-            _languageValue.Text = inspection.Language;
+            gameValueLabel.Text = inspection.Name;
+            platformValueLabel.Text = inspection.Platform;
+            languageValueLabel.Text = inspection.Language;
             UpdateState();
-            _message.Text = Program.T("installer.gui.ready");
+            messageLabel.Text = Program.T("installer.gui.ready");
         }
         else
         {
-            _gameValue.Text = Program.T("installer.gui.not_detected");
-            _platformValue.Text = "—";
-            _languageValue.Text = "—";
-            _statusValue.Text = "—";
-            _installButton.Text = Program.T("installer.gui.action.install");
-            _uninstallButton.Text = Program.T("installer.gui.action.uninstall");
-            _installButton.Enabled = false;
-            _uninstallButton.Enabled = false;
-            _message.ForeColor = Color.Firebrick;
-            _message.Text = inspection.Error!;
+            gameValueLabel.Text = Program.T("installer.gui.not_detected");
+            platformValueLabel.Text = "—";
+            languageValueLabel.Text = "—";
+            statusValueLabel.Text = "—";
+            installButton.Text = Program.T("installer.gui.action.install");
+            uninstallButton.Text = Program.T("installer.gui.action.uninstall");
+            installButton.Enabled = false;
+            uninstallButton.Enabled = false;
+            messageLabel.ForeColor = Color.Firebrick;
+            messageLabel.Text = inspection.Error!;
         }
 
-        Program.StatusSink = message => RunOnUi(() =>
-        {
-            if (!_busy)
-            {
-                return;
-            }
-
-            _message.ForeColor = SystemColors.ControlText;
-            _message.Text = message + Environment.NewLine + Program.T("installer.gui.please_wait");
-        });
-        Program.ErrorSink = message => RunOnUi(() =>
-        {
-            _message.ForeColor = Color.Firebrick;
-            _message.Text = message;
-        });
-
         FormClosing += OnFormClosing;
-        FormClosed += (_, _) =>
-        {
-            Program.StatusSink = null;
-            Program.ErrorSink = null;
-        };
     }
 
-    private static Label AddInfoRow(TableLayoutPanel table, int row, string caption)
+    private static Label AddInfoRow(TableLayoutPanel table, string caption)
     {
-        var key = new Label
+        int row = table.RowStyles.Count;
+        table.RowCount = row + 1;
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
+
+        var captionLabel = new Label
         {
             Text = caption,
             Dock = DockStyle.Fill,
@@ -208,16 +184,16 @@ internal sealed class InstallerForm : Form
             Margin = Padding.Empty,
             AutoSize = false,
         };
-        var value = new Label
+        var valueLabel = new Label
         {
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
             Margin = Padding.Empty,
             AutoSize = false,
         };
-        table.Controls.Add(key, 0, row);
-        table.Controls.Add(value, 1, row);
-        return value;
+        table.Controls.Add(captionLabel, 0, row);
+        table.Controls.Add(valueLabel, 1, row);
+        return valueLabel;
     }
 
     private static Image LoadCover()
@@ -229,85 +205,98 @@ internal sealed class InstallerForm : Form
 
     private void UpdateState()
     {
-        bool installed = File.Exists(_backupPath);
-        _statusValue.Text = Program.T(installed
+        bool installed = File.Exists(backupPath);
+        statusValueLabel.Text = Program.T(installed
             ? "installer.gui.status.installed"
             : "installer.gui.status.uninstalled");
-        _installButton.Text = Program.T(installed
+        installButton.Text = Program.T(installed
             ? "installer.gui.action.reinstall"
             : "installer.gui.action.install");
-        _uninstallButton.Text = Program.T("installer.gui.action.uninstall");
-        _installButton.Enabled = _detected;
-        _uninstallButton.Enabled = _detected && installed;
+        uninstallButton.Text = Program.T("installer.gui.action.uninstall");
+        installButton.Enabled = detected;
+        uninstallButton.Enabled = detected && installed;
     }
 
     private async Task RunOperationAsync(bool install)
     {
-        if (_busy || !_detected)
+        if (busy || !detected)
         {
             return;
         }
 
-        if (Program.IsGameRunning(_gameDir))
+        if (Program.IsGameRunning(gameDir))
         {
             ShowError(Program.T("installer.check.running"));
             return;
         }
 
-        _busy = true;
-        _installButton.Enabled = false;
-        _uninstallButton.Enabled = false;
+        busy = true;
+        installButton.Enabled = false;
+        uninstallButton.Enabled = false;
         if (install)
         {
-            _installButton.Text = Program.T("installer.gui.installing");
+            installButton.Text = Program.T("installer.gui.installing");
         }
         else
         {
-            _uninstallButton.Text = Program.T("installer.gui.uninstalling");
+            uninstallButton.Text = Program.T("installer.gui.uninstalling");
         }
 
-        _message.ForeColor = SystemColors.ControlText;
-        _message.Text = Program.T(install
+        messageLabel.ForeColor = SystemColors.ControlText;
+        messageLabel.Text = Program.T(install
             ? "installer.gui.installing"
             : "installer.gui.uninstalling") + Environment.NewLine + Program.T("installer.gui.please_wait");
-        _progress.Visible = true;
+        progressBar.Visible = true;
         UseWaitCursor = true;
 
-        bool success;
+        string? error;
         try
         {
-            success = await Task.Run(() => install
-                ? Program.Install(_archivePath, _backupPath)
-                : Program.Uninstall(_archivePath, _backupPath));
+            error = await Task.Run(() => install
+                ? Program.Install(archivePath, backupPath, ReportProgress)
+                : Program.Uninstall(archivePath, backupPath));
         }
         catch (Exception ex)
         {
-            Program.LastError = Program.TF("installer.gui.error", ex.Message);
-            success = false;
+            error = Program.TF("installer.gui.error", ex.Message);
         }
 
-        _busy = false;
+        busy = false;
         UseWaitCursor = false;
-        _progress.Visible = false;
+        progressBar.Visible = false;
         UpdateState();
 
-        if (success)
+        if (error == null)
         {
-            _message.ForeColor = SystemColors.ControlText;
-            _message.Text = Program.T(install
+            messageLabel.ForeColor = SystemColors.ControlText;
+            messageLabel.Text = Program.T(install
                 ? "installer.install.done"
                 : "installer.uninstall.done");
         }
         else
         {
-            ShowError(Program.LastError!);
+            ShowError(error);
         }
+    }
+
+    private void ReportProgress(string message)
+    {
+        RunOnUi(() =>
+        {
+            if (!busy)
+            {
+                return;
+            }
+
+            messageLabel.ForeColor = SystemColors.ControlText;
+            messageLabel.Text = message + Environment.NewLine + Program.T("installer.gui.please_wait");
+        });
     }
 
     private void ShowError(string message)
     {
-        _message.ForeColor = Color.Firebrick;
-        _message.Text = message;
+        messageLabel.ForeColor = Color.Firebrick;
+        messageLabel.Text = message;
         MessageBox.Show(message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
@@ -330,7 +319,7 @@ internal sealed class InstallerForm : Form
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
-        if (!_busy)
+        if (!busy)
         {
             return;
         }
@@ -359,8 +348,8 @@ internal sealed class InstallerForm : Form
     {
         if (disposing)
         {
-            _coverImage.Dispose();
-            _footerFont.Dispose();
+            coverImage.Dispose();
+            footerFont.Dispose();
         }
 
         base.Dispose(disposing);

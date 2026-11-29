@@ -22,8 +22,6 @@
   "installer.gui.status.uninstalled": "未安装",
   "installer.gui.uninstalling": "正在卸载……",
   "installer.install.add": "正在安装 QoL 脚本……",
-  "installer.install.backup.exists": "原版备份已存在，保留：{0}",
-  "installer.install.backup.saved": "备份已保存：{0}",
   "installer.install.backup.start": "正在备份原版 Game.rgss3a 文件……",
   "installer.install.done": "安装完成。",
   "installer.install.reading": "正在读取游戏档案……",

@@ -22,8 +22,6 @@
   "installer.gui.status.uninstalled": "未インストール",
   "installer.gui.uninstalling": "アンインストール中……",
   "installer.install.add": "QoL スクリプトをインストールしています……",
-  "installer.install.backup.exists": "元のバックアップが既に存在するため、保持します：{0}",
-  "installer.install.backup.saved": "バックアップを保存しました：{0}",
   "installer.install.backup.start": "元の Game.rgss3a ファイルをバックアップしています……",
   "installer.install.done": "インストールが完了しました。",
   "installer.install.reading": "ゲームアーカイブを読み込んでいます……",

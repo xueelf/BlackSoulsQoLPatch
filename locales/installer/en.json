@@ -22,8 +22,6 @@
   "installer.gui.status.uninstalled": "Not installed",
   "installer.gui.uninstalling": "Uninstalling...",
   "installer.install.add": "Installing the QoL script...",
-  "installer.install.backup.exists": "The original backup already exists, keeping it: {0}",
-  "installer.install.backup.saved": "Backup saved: {0}",
   "installer.install.backup.start": "Backing up the original Game.rgss3a file...",
   "installer.install.done": "Installation complete.",
   "installer.install.reading": "Reading the game archive...",
