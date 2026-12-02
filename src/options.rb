@@ -462,7 +462,7 @@ class Window_BSOptions < Window_Command
   end
 
   def value_text(index)
-    symbol = command_symbol(index)
+    symbol = @list[index][:symbol]
     case symbol
     when :fullscreen
       BSOPTS::TEXT[BSOPTS.config[:fullscreen] ? "options.display.mode.fullscreen" : "options.display.mode.window"]
