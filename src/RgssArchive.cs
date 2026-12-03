@@ -9,216 +9,171 @@ internal sealed record ArchiveEntry(
     uint Key,
     byte[] EncryptedName);
 
-internal sealed class RgssArchive
+internal sealed class RgssArchive : IDisposable
 {
-    private const int EntryHeaderSize = 16;
+    private const int EntryHeaderSize = 4 * sizeof(uint);
     private static ReadOnlySpan<byte> Header => "RGSSAD\0\x03"u8;
 
-    public uint Seed { get; }
-    public uint MasterKey { get; }
-    public IReadOnlyList<ArchiveEntry> Entries => entries;
-
+    private readonly FileStream source;
+    private readonly uint seed;
+    private readonly uint masterKey;
     private readonly List<ArchiveEntry> entries = new();
 
-    private RgssArchive(uint seed, uint masterKey)
-    {
-        Seed = seed;
-        MasterKey = masterKey;
-    }
+    public IReadOnlyList<ArchiveEntry> Entries => entries;
 
     public static RgssArchive Read(string path)
     {
-        using var stream = File.OpenRead(path);
-        using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+
+        try
+        {
+            return new RgssArchive(stream);
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    private RgssArchive(FileStream source)
+    {
+        this.source = source;
+        using var reader = new BinaryReader(source, Encoding.UTF8, leaveOpen: true);
 
         if (!reader.ReadBytes(Header.Length).AsSpan().SequenceEqual(Header))
         {
             throw new InvalidDataException("Not an RGSS3A (version 3) archive.");
         }
+        seed = reader.ReadUInt32();
+        masterKey = unchecked(seed * 9 + 3);
 
-        uint seed = reader.ReadUInt32();
-        uint masterKey = unchecked(seed * 9 + 3);
-        var archive = new RgssArchive(seed, masterKey);
+        uint offset;
 
-        while (true)
+        while ((offset = reader.ReadUInt32() ^ masterKey) != 0)
         {
-            if (stream.Position + EntryHeaderSize > stream.Length)
-            {
-                throw new InvalidDataException("Unexpected end of archive table of contents.");
-            }
-
-            uint offset = reader.ReadUInt32() ^ masterKey;
             uint size = reader.ReadUInt32() ^ masterKey;
             uint key = reader.ReadUInt32() ^ masterKey;
             uint nameLength = reader.ReadUInt32() ^ masterKey;
 
-            if (offset == 0)
+            if ((long)offset + size > source.Length)
             {
-                break;
+                throw new InvalidDataException("Archive entry extends beyond the end of the file.");
             }
 
-            if (nameLength > 1_000_000)
+            if (nameLength > 1_000_000 || nameLength > source.Length - source.Position)
             {
-                throw new InvalidDataException($"Invalid filename length: {nameLength}");
+                throw new InvalidDataException($"Invalid archive filename length: {nameLength}");
             }
-
             byte[] encryptedName = reader.ReadBytes((int)nameLength);
-            if (encryptedName.Length != nameLength)
-            {
-                throw new InvalidDataException("Unexpected end of archive filename.");
-            }
-
             byte[] nameBytes = new byte[encryptedName.Length];
+
             for (int i = 0; i < nameBytes.Length; i++)
             {
-                nameBytes[i] = (byte)(encryptedName[i] ^ (byte)(masterKey >> (8 * (i % 4))));
+                nameBytes[i] = (byte)(encryptedName[i] ^ (masterKey >> (8 * (i % 4))));
             }
+            string name = Encoding.UTF8.GetString(nameBytes).Replace('\\', '/');
 
-            archive.entries.Add(new ArchiveEntry(
-                Encoding.UTF8.GetString(nameBytes),
-                offset,
-                size,
-                key,
-                encryptedName));
+            entries.Add(new ArchiveEntry(name, offset, size, key, encryptedName));
         }
 
-        return archive;
+        if (entries.Any(entry => entry.Offset < source.Position))
+        {
+            throw new InvalidDataException("Archive entry overlaps the table of contents.");
+        }
     }
+
+    public void Dispose() => source.Dispose();
 
     public ArchiveEntry? FindEntry(string path)
     {
+        string name = path.Replace('\\', '/');
+
         return entries.FirstOrDefault(entry =>
-            string.Equals(entry.Name.Replace('\\', '/'), path, StringComparison.OrdinalIgnoreCase));
+            string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase));
     }
 
-    public byte[] Extract(string archivePath, ArchiveEntry entry)
+    public byte[] Extract(ArchiveEntry entry)
     {
-        using var stream = File.OpenRead(archivePath);
-        stream.Position = entry.Offset;
+        source.Position = entry.Offset;
+        var data = new byte[checked((int)entry.Size)];
 
-        byte[] encrypted = new byte[entry.Size];
-        stream.ReadExactly(encrypted);
+        source.ReadExactly(data);
+        XorPayload(data, entry.Key);
 
-        return XorPayload(encrypted, entry.Key);
+        return data;
     }
 
-    public static void Replace(
-        string sourcePath,
-        string destinationPath,
-        RgssArchive archive,
-        ArchiveEntry target,
-        byte[] newData)
+    public void Replace(string destinationPath, ArchiveEntry target, byte[] newData)
     {
-        uint newKey = RandomKey();
-        uint newSize = (uint)newData.Length;
-        byte[] encryptedData = XorPayload(newData, newKey);
+        using var destination = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var writer = new BinaryWriter(destination, Encoding.UTF8, leaveOpen: true);
 
-        long tocSize = Header.Length + sizeof(uint) + EntryHeaderSize;
-        foreach (var entry in archive.Entries)
+        writer.Write(Header);
+        writer.Write(seed);
+
+        long offset = Header.Length + sizeof(uint) + EntryHeaderSize
+            + entries.Sum(entry => (long)EntryHeaderSize + entry.EncryptedName.Length);
+
+        foreach (var entry in entries)
         {
-            tocSize += EntryHeaderSize + entry.EncryptedName.Length;
-        }
+            uint size = ReferenceEquals(entry, target) ? (uint)newData.Length : entry.Size;
 
-        var offsets = new List<uint>(archive.Entries.Count);
-        long offset = tocSize;
-        foreach (var entry in archive.Entries)
-        {
-            if (offset > uint.MaxValue)
-            {
-                throw new InvalidOperationException("Archive exceeds 4 GiB; RGSS3A cannot address it.");
-            }
-
-            offsets.Add((uint)offset);
-            offset += ReferenceEquals(entry, target) ? newSize : entry.Size;
+            writer.Write(checked((uint)offset) ^ masterKey);
+            writer.Write(size ^ masterKey);
+            writer.Write(entry.Key ^ masterKey);
+            writer.Write((uint)entry.EncryptedName.Length ^ masterKey);
+            writer.Write(entry.EncryptedName);
+            offset += size;
         }
 
         if (offset > uint.MaxValue)
         {
-            throw new InvalidOperationException("Archive exceeds 4 GiB; RGSS3A cannot address it.");
-        }
-
-        using var source = File.OpenRead(sourcePath);
-        using var destination = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        using var writer = new BinaryWriter(destination, Encoding.UTF8, leaveOpen: true);
-
-        writer.Write(Header);
-        writer.Write(archive.Seed);
-
-        for (int i = 0; i < archive.Entries.Count; i++)
-        {
-            ArchiveEntry entry = archive.Entries[i];
-            uint size = ReferenceEquals(entry, target) ? newSize : entry.Size;
-            uint key = ReferenceEquals(entry, target) ? newKey : entry.Key;
-
-            writer.Write(offsets[i] ^ archive.MasterKey);
-            writer.Write(size ^ archive.MasterKey);
-            writer.Write(key ^ archive.MasterKey);
-            writer.Write((uint)entry.EncryptedName.Length ^ archive.MasterKey);
-            writer.Write(entry.EncryptedName);
+            throw new InvalidDataException("Archive exceeds the RGSS3A size limit of 4 GiB.");
         }
 
         for (int i = 0; i < 4; i++)
         {
-            writer.Write(0u ^ archive.MasterKey);
+            writer.Write(masterKey);
         }
-
         byte[] buffer = new byte[1024 * 1024];
-        for (int i = 0; i < archive.Entries.Count; i++)
-        {
-            ArchiveEntry entry = archive.Entries[i];
-            if (destination.Position != offsets[i])
-            {
-                throw new InvalidOperationException($"Offset mismatch while writing {entry.Name}.");
-            }
 
+        foreach (var entry in entries)
+        {
             if (ReferenceEquals(entry, target))
             {
-                destination.Write(encryptedData);
+                byte[] payload = (byte[])newData.Clone();
+
+                XorPayload(payload, target.Key);
+                destination.Write(payload);
                 continue;
             }
-
             source.Position = entry.Offset;
             long remaining = entry.Size;
+
             while (remaining > 0)
             {
-                int bytesRead = source.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
-                if (bytesRead == 0)
-                {
-                    throw new InvalidDataException($"Unexpected end of source archive while copying {entry.Name}.");
-                }
+                int count = (int)Math.Min(buffer.Length, remaining);
 
-                destination.Write(buffer, 0, bytesRead);
-                remaining -= bytesRead;
+                source.ReadExactly(buffer.AsSpan(0, count));
+                destination.Write(buffer, 0, count);
+                remaining -= count;
             }
         }
     }
 
-    private static uint RandomKey()
+    private static void XorPayload(Span<byte> data, uint key)
     {
-        Span<byte> bytes = stackalloc byte[4];
-        Random.Shared.NextBytes(bytes);
-        return BitConverter.ToUInt32(bytes);
-    }
-
-    private static byte[] XorPayload(byte[] data, uint key)
-    {
-        var output = new byte[data.Length];
-        int offset = 0;
-
-        while (offset < data.Length)
+        for (int i = 0; i < data.Length; i++)
         {
-            int blockSize = Math.Min(4, data.Length - offset);
-            for (int i = 0; i < blockSize; i++)
-            {
-                output[offset + i] = (byte)(data[offset + i] ^ (byte)(key >> (8 * i)));
-            }
-            offset += blockSize;
-            if (offset < data.Length)
+            int index = i % 4;
+
+            data[i] ^= (byte)(key >> (8 * index));
+
+            if (index == 3)
             {
                 key = unchecked(key * 7 + 3);
             }
         }
-
-        return output;
     }
 }

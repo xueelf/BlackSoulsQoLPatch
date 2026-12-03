@@ -99,7 +99,6 @@ internal static class Program
             MessageBox.Show(ex.Message, ProductName, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
-
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -181,11 +180,11 @@ internal static class Program
 
     private static string DetectGameLanguage(string archivePath)
     {
-        var archive = RgssArchive.Read(archivePath);
+        using var archive = RgssArchive.Read(archivePath);
         var scriptsEntry = archive.FindEntry(ScriptsPath)
             ?? throw new InvalidDataException(T("installer.check.archive"));
 
-        var scripts = ScriptsFile.Read(archive.Extract(archivePath, scriptsEntry));
+        var scripts = ScriptsFile.Read(archive.Extract(scriptsEntry));
         return DetectGameLanguage(scripts);
     }
 
@@ -204,14 +203,14 @@ internal static class Program
     {
         progress?.Invoke(T("installer.install.reading"));
 
-        var archive = RgssArchive.Read(archivePath);
+        using var archive = RgssArchive.Read(archivePath);
         var scriptsEntry = archive.FindEntry(ScriptsPath);
         if (scriptsEntry == null)
         {
             return T("installer.check.archive");
         }
 
-        var scripts = ScriptsFile.Read(archive.Extract(archivePath, scriptsEntry));
+        var scripts = ScriptsFile.Read(archive.Extract(scriptsEntry));
         int existingIndex = scripts.FindIndexContainingTitle(scriptTitle, legacyScriptTitle);
         int mainIndex = scripts.FindIndexByExactTitle("Main");
         if (mainIndex < 0)
@@ -250,18 +249,20 @@ internal static class Program
         try
         {
             long archiveSizeMb = (new FileInfo(archivePath).Length + 1024 * 1024 - 1) / (1024 * 1024);
+
             progress?.Invoke(TF("installer.install.repack", archiveSizeMb));
 
-            RgssArchive.Replace(archivePath, tempPath, archive, scriptsEntry, patchedScriptsData);
+            archive.Replace(tempPath, scriptsEntry, patchedScriptsData);
 
             // Verify the new archive itself.
-            var repackedArchive = RgssArchive.Read(tempPath);
-            var repackedScriptsEntry = repackedArchive.FindEntry(ScriptsPath)
-                ?? throw new InvalidDataException("Data/Scripts.rvdata2 missing from new archive.");
-            var repackedScripts = ScriptsFile.Read(repackedArchive.Extract(tempPath, repackedScriptsEntry));
-            if (!repackedScripts.ContainsTitle(scriptTitle))
+            using (var repackedArchive = RgssArchive.Read(tempPath))
             {
-                throw new InvalidDataException("New archive verification failed.");
+                var repackedScriptsEntry = repackedArchive.FindEntry(ScriptsPath)
+                    ?? throw new InvalidDataException("Data/Scripts.rvdata2 missing from new archive.");
+                if (!repackedArchive.Extract(repackedScriptsEntry).AsSpan().SequenceEqual(patchedScriptsData))
+                {
+                    throw new InvalidDataException("New archive verification failed.");
+                }
             }
 
             if (!File.Exists(backupPath))
@@ -270,7 +271,7 @@ internal static class Program
                 File.Copy(archivePath, backupPath, overwrite: false);
             }
 
-            File.Move(tempPath, archivePath, overwrite: true);
+            File.Replace(tempPath, archivePath, null);
         }
         finally
         {
@@ -366,7 +367,6 @@ internal static class Program
             {
                 continue;
             }
-
             builder.Append("    \"")
                 .Append(key["game.".Length..])
                 .Append("\" => '")
@@ -475,7 +475,6 @@ internal static class Program
                 }
             }
         }
-
         return false;
     }
 }
