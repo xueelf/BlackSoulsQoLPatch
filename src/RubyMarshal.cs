@@ -1,17 +1,16 @@
-using System.Text;
-
 namespace OptionsPatch;
 
-internal sealed class MarshalReader
+// The offsets let an update replace a string body while preserving its Marshal encoding metadata.
+internal sealed record MarshalString(int LengthOffset, ArraySegment<byte> Bytes)
 {
-    private readonly byte[] data;
-    private int symbolCount;
-    public int Position { get; private set; }
+    public int End => Bytes.Offset + Bytes.Count;
+}
 
-    public MarshalReader(byte[] data)
-    {
-        this.data = data;
-    }
+internal sealed class MarshalReader(byte[] data)
+{
+    private int symbolCount;
+
+    public int Position { get; private set; }
 
     private byte ReadByte()
     {
@@ -19,19 +18,17 @@ internal sealed class MarshalReader
         {
             throw new EndOfStreamException("Unexpected end of Marshal data.");
         }
-
         return data[Position++];
     }
 
-    public byte[] ReadBytes(int count)
+    public ArraySegment<byte> ReadBytes(int count)
     {
         if (count < 0 || count > data.Length - Position)
         {
             throw new EndOfStreamException("Unexpected end of Marshal data.");
         }
+        var bytes = new ArraySegment<byte>(data, Position, count);
 
-        byte[] bytes = new byte[count];
-        Buffer.BlockCopy(data, Position, bytes, 0, count);
         Position += count;
 
         return bytes;
@@ -51,40 +48,29 @@ internal sealed class MarshalReader
             return header - 5;
         }
 
-        if (header > 0)
-        {
-            return ReadLittleEndian(header);
-        }
-
         if (header < -4)
         {
             return header + 5;
         }
 
-        // The negative length prefix supplies the sign, so fill the high bits with ones.
-        int byteCount = -header;
-        int value = ReadLittleEndian(byteCount);
-        if (byteCount < 4)
+        // The prefix supplies the sign, even if the top payload byte has its high bit clear.
+        int value = header < 0 ? -1 : 0;
+        ReadOnlySpan<byte> bytes = ReadBytes(Math.Abs((int)header));
+
+        for (int i = bytes.Length - 1; i >= 0; i--)
         {
-            value |= -1 << (8 * byteCount);
+            value = (value << 8) | bytes[i];
         }
         return value;
     }
 
-    private int ReadLittleEndian(int byteCount)
+    public object? ReadValue(int depth = 0)
     {
-        int value = 0;
-
-        for (int i = 0; i < byteCount; i++)
+        // A scripts file normally needs just an entry array and its wrapped strings.
+        if (depth > 32)
         {
-            value |= ReadByte() << (8 * i);
+            throw new InvalidDataException("Excessive nesting in Scripts.rvdata2.");
         }
-
-        return value;
-    }
-
-    public object? ReadValue()
-    {
         byte type = ReadByte();
 
         switch ((char)type)
@@ -97,147 +83,97 @@ internal sealed class MarshalReader
                 return false;
             case 'i':
                 return ReadFixnum();
+
             case '"':
-                return ReadStringBody();
+                int start = Position;
+
+                return new MarshalString(start, ReadBytes(ReadFixnum()));
+
             case ':':
-                ReadSymbol();
+                ReadBytes(ReadFixnum());
+                symbolCount++;
                 return null;
+
             case ';':
                 int symbolIndex = ReadFixnum();
+
                 if (symbolIndex < 0 || symbolIndex >= symbolCount)
                 {
                     throw new InvalidDataException($"Invalid Marshal symbol link index: {symbolIndex}");
                 }
                 return null;
+
             case '[':
-                return ReadArray();
+                int count = ReadFixnum();
+
+                if (count < 0 || count > data.Length - Position)
+                {
+                    throw new InvalidDataException($"Invalid Marshal array length: {count}");
+                }
+                var items = new List<object?>();
+
+                for (int i = 0; i < count; i++)
+                {
+                    items.Add(ReadValue(depth + 1));
+                }
+                return items;
+
             case 'I':
-                return ReadIvarWrapper();
-            default:
+                object? value = ReadValue(depth + 1);
+                int ivars = ReadFixnum();
+
+                if (ivars < 0 || ivars > (data.Length - Position) / 2)
+                {
+                    throw new InvalidDataException($"Invalid Marshal ivar count: {ivars}");
+                }
+
+                for (int i = 0; i < ivars; i++)
+                {
+                    ReadValue(depth + 1);
+                    ReadValue(depth + 1);
+                }
+                return value;
+
+            // Other valid Ruby 1.9 Marshal tags may occur in a file this patcher cannot edit.
+            case 'e' or 'C' or 'o' or 'd' or 'u' or 'U' or 'f' or 'l' or '/' or
+                 '{' or '}' or 'S' or 'M' or 'c' or 'm' or '@':
                 throw new NotSupportedException($"Unsupported Marshal type 0x{type:X2}.");
+            default:
+                throw new InvalidDataException($"Invalid Marshal type 0x{type:X2}.");
         }
-    }
-
-    private void ReadSymbol()
-    {
-        int length = ReadFixnum();
-        ReadBytes(length);
-        symbolCount++;
-    }
-
-    private List<object?> ReadArray()
-    {
-        int count = ReadFixnum();
-        if (count < 0)
-        {
-            throw new InvalidDataException($"Invalid Marshal array length: {count}");
-        }
-
-        var items = new List<object?>(count);
-        for (int i = 0; i < count; i++)
-        {
-            items.Add(ReadValue());
-        }
-
-        return items;
-    }
-
-    private object ReadIvarWrapper()
-    {
-        object? value = ReadValue();
-        int ivarCount = ReadFixnum();
-        if (ivarCount < 0)
-        {
-            throw new InvalidDataException($"Invalid Marshal ivar count: {ivarCount}");
-        }
-
-        for (int i = 0; i < ivarCount; i++)
-        {
-            ReadValue();
-            ReadValue();
-        }
-
-        return value ?? throw new InvalidDataException("I wrapper is empty.");
-    }
-
-    private byte[] ReadStringBody()
-    {
-        int length = ReadFixnum();
-        return ReadBytes(length);
     }
 }
 
 internal static class MarshalWriter
 {
-    public static byte[] EncodeFixnum(int value)
+    public static void WriteFixnum(Stream output, int value)
     {
-        if (value == 0)
+        if (value >= -123 && value <= 122)
         {
-            return new byte[] { 0 };
-        }
+            int prefix = value == 0 ? 0 : value + Math.Sign(value) * 5;
 
-        if (value > 0 && value < 123)
-        {
-            return new[] { (byte)(value + 5) };
+            output.WriteByte(unchecked((byte)prefix));
+            return;
         }
-
-        if (value < 0 && value > -124)
-        {
-            return new[] { unchecked((byte)(value - 5)) };
-        }
-
-        // Stop once the remaining bits are all zero (positive) or all ones (negative).
-        bool negative = value < 0;
+        Span<byte> bytes = stackalloc byte[4];
+        int count = 0;
         int remaining = value;
-        int length = 0;
+        int signExtension = value < 0 ? -1 : 0;
 
         do
         {
-            length++;
+            bytes[count++] = unchecked((byte)remaining);
             remaining >>= 8;
         }
-        while (remaining != 0 && remaining != -1);
+        while (remaining != signExtension);
 
-        var bytes = new byte[length + 1];
-        bytes[0] = unchecked((byte)(negative ? -length : length));
-
-        uint bits = unchecked((uint)value);
-        for (int i = 0; i < length; i++)
-        {
-            bytes[1 + i] = (byte)(bits >> (8 * i));
-        }
-
-        return bytes;
+        output.WriteByte(unchecked((byte)(value < 0 ? -count : count)));
+        output.Write(bytes[..count]);
     }
 
-    public static byte[] EncodeEntry(int id, string title, byte[] compressed)
+    public static void WriteStringBody(Stream output, ReadOnlySpan<byte> bytes)
     {
-        using var stream = new MemoryStream();
-
-        stream.WriteByte((byte)'[');
-        stream.Write(EncodeFixnum(3));
-
-        stream.WriteByte((byte)'i');
-        stream.Write(EncodeFixnum(id));
-
-        WriteUtf8String(stream, Encoding.UTF8.GetBytes(title));
-        WriteUtf8String(stream, compressed);
-
-        return stream.ToArray();
-    }
-
-    private static void WriteUtf8String(Stream stream, byte[] bytes)
-    {
-        stream.WriteByte((byte)'I');
-        stream.WriteByte((byte)'"');
-        stream.Write(EncodeFixnum(bytes.Length));
-        stream.Write(bytes);
-
-        // One instance variable: :E => true (UTF-8 encoding).
-        stream.Write(EncodeFixnum(1));
-        stream.WriteByte((byte)':');
-        stream.Write(EncodeFixnum(1));
-        stream.WriteByte((byte)'E');
-        stream.WriteByte((byte)'T');
+        WriteFixnum(output, bytes.Length);
+        output.Write(bytes);
     }
 }

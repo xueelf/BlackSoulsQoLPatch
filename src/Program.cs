@@ -26,7 +26,6 @@ internal static class Program
     private static bool isSteam;
     private static string gameName = "";
     private static string scriptTitle = "";
-    private static string legacyScriptTitle = "";
     private static readonly Dictionary<string, string> installerText = new();
     private static readonly Dictionary<string, string> gameText = new();
 
@@ -139,6 +138,12 @@ internal static class Program
         }
     }
 
+    private static int FindPatch(ScriptsFile scripts, string gameName)
+    {
+        int index = scripts.FindIndexByExactTitle(gameName + " QoL");
+        return index >= 0 ? index : scripts.FindIndexByExactTitle(gameName + " options");
+    }
+
     internal sealed record GameInspection(
         bool Detected,
         string Name,
@@ -211,7 +216,7 @@ internal static class Program
         }
 
         var scripts = ScriptsFile.Read(archive.Extract(scriptsEntry));
-        int existingIndex = scripts.FindIndexContainingTitle(scriptTitle, legacyScriptTitle);
+        int existingIndex = FindPatch(scripts, gameName);
         int mainIndex = scripts.FindIndexByExactTitle("Main");
         if (mainIndex < 0)
         {
@@ -219,13 +224,12 @@ internal static class Program
         }
 
         bool isUpdate = existingIndex >= 0;
-        int newId = isUpdate ? scripts.Entries[existingIndex].Id : scripts.CreateNewId();
         progress?.Invoke(T(isUpdate ? "installer.install.update" : "installer.install.add"));
 
         byte[] scriptCode = LoadScript();
         byte[] patchedScriptsData = isUpdate
-            ? scripts.Replace(existingIndex, newId, scriptTitle, scriptCode)
-            : scripts.Insert(mainIndex, newId, scriptTitle, scriptCode);
+            ? scripts.Replace(existingIndex, scriptTitle, scriptCode)
+            : scripts.Insert(mainIndex, scriptTitle, scriptCode);
 
         // Verify the modified Marshal stream before touching the archive.
         var patchedScripts = ScriptsFile.Read(patchedScriptsData);
@@ -234,7 +238,7 @@ internal static class Program
         {
             throw new InvalidDataException("Modified Scripts.rvdata2 has an unexpected entry count.");
         }
-        if (!patchedScripts.ContainsTitle(scriptTitle))
+        if (patchedScripts.FindIndexByExactTitle(scriptTitle) != (isUpdate ? existingIndex : mainIndex))
         {
             throw new InvalidDataException("Patch script missing from modified Scripts.rvdata2.");
         }
@@ -424,7 +428,6 @@ internal static class Program
         gameGeneration = generation;
         gameName = generation == 1 ? GameTitle : GameTitle + " II";
         scriptTitle = gameName + " QoL";
-        legacyScriptTitle = gameName + " options";
     }
 
     private static string DetectGameLanguage(ScriptsFile scripts)

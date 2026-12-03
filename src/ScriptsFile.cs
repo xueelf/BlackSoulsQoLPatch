@@ -1,27 +1,24 @@
+using System.Buffers.Text;
 using System.IO.Compression;
 using System.Text;
 
 namespace OptionsPatch;
 
-internal sealed record ScriptEntry(
-    int Id,
-    string Title,
-    byte[] Compressed,
-    int RawStart,
-    int RawEnd);
+internal sealed record ScriptEntry(int Id, string Title, MarshalString Name, MarshalString Code, int Start);
 
 internal sealed class ScriptsFile
 {
     private static ReadOnlySpan<byte> ArrayHeader => "\x04\x08["u8;
-
     private readonly byte[] rawData;
+    private readonly int entriesStart;
     private readonly List<ScriptEntry> entries = new();
 
     public IReadOnlyList<ScriptEntry> Entries => entries;
 
-    private ScriptsFile(byte[] rawData)
+    private ScriptsFile(byte[] rawData, int entriesStart)
     {
         this.rawData = rawData;
+        this.entriesStart = entriesStart;
     }
 
     public static ScriptsFile Read(byte[] data)
@@ -32,114 +29,99 @@ internal sealed class ScriptsFile
         {
             throw new InvalidDataException("Not a Ruby Marshal array (Scripts.rvdata2).");
         }
-
         int count = reader.ReadFixnum();
-        if (count < 0)
+
+        if (count < 0 || count > data.Length - reader.Position)
         {
             throw new InvalidDataException($"Invalid script entry count: {count}");
         }
-
-        var scripts = new ScriptsFile(data);
+        var scripts = new ScriptsFile(data, reader.Position);
 
         for (int i = 0; i < count; i++)
         {
             int start = reader.Position;
-            object? value = reader.ReadValue();
-            int end = reader.Position;
 
-            if (value is not List<object?> item ||
-                item is not [int id, byte[] titleBytes, byte[] compressed])
+            if (reader.ReadValue() is not List<object?> item ||
+                item is not [var rawId, MarshalString title, MarshalString code])
             {
                 throw new InvalidDataException($"Invalid script entry at index {i}.");
             }
+            int id = rawId switch
+            {
+                int number => number,
+                MarshalString text when Utf8Parser.TryParse(text.Bytes.AsSpan(), out int number, out int consumed)
+                    && consumed == text.Bytes.Count => number,
+                _ => throw new InvalidDataException($"Invalid script ID at index {i}."),
+            };
 
-            scripts.entries.Add(new ScriptEntry(
-                id,
-                Encoding.UTF8.GetString(titleBytes),
-                compressed,
-                start,
-                end));
+            scripts.entries.Add(new ScriptEntry(id, Encoding.UTF8.GetString(title.Bytes).Trim(), title, code, start));
         }
 
         if (reader.Position != data.Length)
         {
             throw new InvalidDataException("Trailing data after Scripts.rvdata2.");
         }
-
         return scripts;
     }
 
     public ScriptEntry? FindByExactTitle(string title)
     {
-        return entries.FirstOrDefault(entry =>
-            string.Equals(entry.Title.Trim(), title, StringComparison.OrdinalIgnoreCase));
+        int index = FindIndexByExactTitle(title);
+
+        return index >= 0 ? entries[index] : null;
     }
 
-    public int FindIndexByExactTitle(string title)
-    {
-        return entries.FindIndex(entry =>
-            string.Equals(entry.Title.Trim(), title, StringComparison.OrdinalIgnoreCase));
-    }
-
-    public int FindIndexContainingTitle(params string[] titles)
-    {
-        return entries.FindIndex(entry =>
-            titles.Any(title => entry.Title.Contains(title, StringComparison.OrdinalIgnoreCase)));
-    }
-
-    public bool ContainsTitle(string title)
-    {
-        return entries.Any(entry => entry.Title.Contains(title, StringComparison.OrdinalIgnoreCase));
-    }
-
-    public int CreateNewId()
-    {
-        return entries.Max(entry => entry.Id) + 1;
-    }
+    public int FindIndexByExactTitle(string title) =>
+        entries.FindIndex(entry => string.Equals(entry.Title, title, StringComparison.OrdinalIgnoreCase));
 
     public static string DecompressCode(ScriptEntry entry)
     {
-        using var input = new MemoryStream(entry.Compressed);
+        var bytes = entry.Code.Bytes;
+        using var input = new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false);
         using var zlib = new ZLibStream(input, CompressionMode.Decompress);
         using var reader = new StreamReader(zlib, Encoding.UTF8);
         return reader.ReadToEnd();
     }
 
-    public byte[] Replace(int index, int id, string title, byte[] code)
+    public byte[] Replace(int index, string title, byte[] code)
     {
-        return Build(index, replace: true, id, title, code);
+        var entry = entries[index];
+        using var output = new MemoryStream();
+        // Keep all type tags, ivars and symbol declarations. Other scripts can refer back to them.
+        output.Write(rawData.AsSpan(0, entry.Name.LengthOffset));
+        MarshalWriter.WriteStringBody(output, Encoding.UTF8.GetBytes(title));
+        output.Write(rawData.AsSpan(entry.Name.End, entry.Code.LengthOffset - entry.Name.End));
+        MarshalWriter.WriteStringBody(output, CompressCode(code));
+        output.Write(rawData.AsSpan(entry.Code.End));
+
+        return output.ToArray();
     }
 
-    public byte[] Insert(int index, int id, string title, byte[] code)
+    public byte[] Insert(int index, string title, byte[] code)
     {
-        return Build(index, replace: false, id, title, code);
-    }
+        int position = index == entries.Count ? rawData.Length : entries[index].Start;
+        var ids = entries.Select(entry => entry.Id).ToHashSet();
+        int newId = 1;
 
-    private byte[] Build(int index, bool replace, int id, string title, byte[] code)
-    {
-        byte[] compressed = CompressCode(code);
-        byte[] newEntryBytes = MarshalWriter.EncodeEntry(id, title, compressed);
-
-        int count = entries.Count + (replace ? 0 : 1);
+        while (ids.Contains(newId))
+        {
+            newId++;
+        }
         using var output = new MemoryStream();
 
         output.Write(ArrayHeader);
-        output.Write(MarshalWriter.EncodeFixnum(count));
-
-        for (int i = 0; i < entries.Count; i++)
-        {
-            if (i == index)
-            {
-                output.Write(newEntryBytes);
-                if (replace)
-                {
-                    continue;
-                }
-            }
-
-            var entry = entries[i];
-            output.Write(rawData, entry.RawStart, entry.RawEnd - entry.RawStart);
-        }
+        MarshalWriter.WriteFixnum(output, entries.Count + 1);
+        output.Write(rawData.AsSpan(entriesStart, position - entriesStart));
+        output.WriteByte((byte)'[');
+        MarshalWriter.WriteFixnum(output, 3);
+        output.WriteByte((byte)'i');
+        MarshalWriter.WriteFixnum(output, newId);
+        // Plain byte strings introduce no symbols that could shift subsequent Marshal symbol links.
+        output.WriteByte((byte)'"');
+        MarshalWriter.WriteStringBody(output, Encoding.UTF8.GetBytes(title));
+        output.WriteByte((byte)'"');
+        MarshalWriter.WriteStringBody(output, CompressCode(code));
+        output.Write(rawData.AsSpan(position));
 
         return output.ToArray();
     }
@@ -150,9 +132,8 @@ internal sealed class ScriptsFile
 
         using (var zlib = new ZLibStream(output, CompressionLevel.Optimal, leaveOpen: true))
         {
-            zlib.Write(data, 0, data.Length);
+            zlib.Write(data);
         }
-
         return output.ToArray();
     }
 }
