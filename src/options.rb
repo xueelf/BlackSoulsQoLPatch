@@ -31,27 +31,26 @@ module BSOPTS
   SM_CYSCREEN      = 1
 
   CONFIG_PATH = "Options.ini"
-  @return_to_title_options = false
 
   #--------------------------------------------------------------------------
   # Win32 helpers
   #--------------------------------------------------------------------------
   module Win32
-    GET_ACTIVE_WINDOW              = Win32API.new("user32", "GetActiveWindow", "", "I")
-    GET_FOREGROUND_WINDOW          = Win32API.new("user32", "GetForegroundWindow", "", "I")
-    GET_TOP_WINDOW                 = Win32API.new("user32", "GetTopWindow", "I", "I")
-    GET_WINDOW                     = Win32API.new("user32", "GetWindow", "II", "I")
-    GET_WINDOW_THREAD_PROCESS_ID   = Win32API.new("user32", "GetWindowThreadProcessId", "IP", "I")
-    GET_CURRENT_PROCESS_ID         = Win32API.new("kernel32", "GetCurrentProcessId", "", "I")
-    GET_CLASS_NAME                 = Win32API.new("user32", "GetClassNameA", "IPI", "I")
-    GET_WINDOW_RECT                = Win32API.new("user32", "GetWindowRect", "IP", "I")
-    GET_CLIENT_RECT                = Win32API.new("user32", "GetClientRect", "IP", "I")
-    GET_WINDOW_LONG                = Win32API.new("user32", "GetWindowLongA", "II", "I")
-    SET_WINDOW_LONG                = Win32API.new("user32", "SetWindowLongA", "III", "I")
-    SET_WINDOW_POS                 = Win32API.new("user32", "SetWindowPos", "IIIIIII", "I")
-    SHOW_WINDOW                    = Win32API.new("user32", "ShowWindow", "II", "I")
-    GET_SYSTEM_METRICS             = Win32API.new("user32", "GetSystemMetrics", "I", "I")
-    SYSTEM_PARAMETERS_INFO         = Win32API.new("user32", "SystemParametersInfoA", "ILPI", "I")
+    GET_ACTIVE_WINDOW            = Win32API.new("user32", "GetActiveWindow", "", "I")
+    GET_FOREGROUND_WINDOW        = Win32API.new("user32", "GetForegroundWindow", "", "I")
+    GET_TOP_WINDOW               = Win32API.new("user32", "GetTopWindow", "I", "I")
+    GET_WINDOW                   = Win32API.new("user32", "GetWindow", "II", "I")
+    GET_WINDOW_THREAD_PROCESS_ID = Win32API.new("user32", "GetWindowThreadProcessId", "IP", "I")
+    GET_CURRENT_PROCESS_ID       = Win32API.new("kernel32", "GetCurrentProcessId", "", "I")
+    GET_CLASS_NAME               = Win32API.new("user32", "GetClassNameA", "IPI", "I")
+    GET_WINDOW_RECT              = Win32API.new("user32", "GetWindowRect", "IP", "I")
+    GET_CLIENT_RECT              = Win32API.new("user32", "GetClientRect", "IP", "I")
+    GET_WINDOW_LONG              = Win32API.new("user32", "GetWindowLongA", "II", "I")
+    SET_WINDOW_LONG              = Win32API.new("user32", "SetWindowLongA", "III", "I")
+    SET_WINDOW_POS               = Win32API.new("user32", "SetWindowPos", "IIIIIII", "I")
+    SHOW_WINDOW                  = Win32API.new("user32", "ShowWindow", "II", "I")
+    GET_SYSTEM_METRICS           = Win32API.new("user32", "GetSystemMetrics", "I", "I")
+    SYSTEM_PARAMETERS_INFO       = Win32API.new("user32", "SystemParametersInfoA", "ILPI", "I")
   end
 
   class << self
@@ -61,13 +60,16 @@ module BSOPTS
 
     def load_config
       config = DEFAULTS.dup
+
       File.open(CONFIG_PATH, "rb") do |file|
         file.each_line do |line|
           key, value = line.split("=", 2)
 
           next unless value
+
           key = key.strip
           value = value.strip
+
           case key
           when "resolution"
             config[:resolution] = value if RESOLUTIONS.include?(value)
@@ -78,6 +80,7 @@ module BSOPTS
           end
         end
       end
+
       config
     rescue Errno::ENOENT
       config
@@ -85,14 +88,17 @@ module BSOPTS
 
     def save_config
       temp_path = "#{CONFIG_PATH}.#{$$}.tmp"
+
       File.open(temp_path, "wb") do |file|
         file.puts "# BLACK SOULS QoL Patch"
+
         config.each do |key, value|
           value = 1 if value == true
           value = 0 if value == false
           file.puts "#{key}=#{value}"
         end
       end
+
       File.rename(temp_path, CONFIG_PATH)
     ensure
       File.delete(temp_path) if File.exist?(temp_path)
@@ -118,8 +124,12 @@ module BSOPTS
       if Win32::SYSTEM_PARAMETERS_INFO.call(SPI_GETWORKAREA, 0, buffer, 0) != 0
         return buffer.unpack("l4")
       end
-      [0, 0, Win32::GET_SYSTEM_METRICS.call(SM_CXSCREEN),
-             Win32::GET_SYSTEM_METRICS.call(SM_CYSCREEN)]
+
+      [
+        0, 0,
+        Win32::GET_SYSTEM_METRICS.call(SM_CXSCREEN),
+        Win32::GET_SYSTEM_METRICS.call(SM_CYSCREEN)
+      ]
     end
 
     def resolution_label
@@ -130,12 +140,6 @@ module BSOPTS
       index = RESOLUTIONS.index(config[:resolution])
       index = (index + direction) % RESOLUTIONS.length
       config[:resolution] = RESOLUTIONS[index]
-      save_config
-      apply_window
-    end
-
-    def toggle_fullscreen
-      config[:fullscreen] = !config[:fullscreen]
       save_config
       apply_window
     end
@@ -157,6 +161,7 @@ module BSOPTS
     def toggle_setting(key)
       config[key] = !config[key]
       save_config
+      apply_window if key == :fullscreen
     end
 
     def reset
@@ -222,13 +227,17 @@ module BSOPTS
 
       border_width = (win_right - win_left) - client_right
       border_height = (win_bottom - win_top) - client_bottom
+
       area_left, area_top, area_right, area_bottom = work_area
       window_width = client_width + border_width
       window_height = client_height + border_height
       x = area_left + (area_right - area_left - window_width) / 2
       y = area_top + (area_bottom - area_top - window_height) / 2
-      Win32::SET_WINDOW_POS.call(handle, 0, x, y, window_width, window_height,
-                                 SWP_NOZORDER | SWP_NOACTIVATE)
+
+      Win32::SET_WINDOW_POS.call(
+        handle, 0, x, y, window_width, window_height,
+        SWP_NOZORDER | SWP_NOACTIVATE
+      )
     end
 
     def apply_fullscreen(handle)
@@ -239,13 +248,17 @@ module BSOPTS
 
         @fullscreen_saved = [style, exstyle, rect]
       end
+
       Win32::SET_WINDOW_LONG.call(handle, GWL_STYLE, WS_POPUP | WS_VISIBLE)
       Win32::SET_WINDOW_LONG.call(handle, GWL_EXSTYLE, 0)
 
       width = Win32::GET_SYSTEM_METRICS.call(SM_CXSCREEN)
       height = Win32::GET_SYSTEM_METRICS.call(SM_CYSCREEN)
-      Win32::SET_WINDOW_POS.call(handle, 0, 0, 0, width, height,
-                                 SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW)
+
+      Win32::SET_WINDOW_POS.call(
+        handle, 0, 0, 0, width, height,
+        SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW
+      )
     end
 
     def restore_from_fullscreen(handle)
@@ -255,9 +268,11 @@ module BSOPTS
 
       Win32::SET_WINDOW_LONG.call(handle, GWL_STYLE, style)
       Win32::SET_WINDOW_LONG.call(handle, GWL_EXSTYLE, exstyle)
-      Win32::SET_WINDOW_POS.call(handle, 0, left, top,
-                                 right - left, bottom - top,
-                                 SWP_NOZORDER | SWP_FRAMECHANGED)
+      Win32::SET_WINDOW_POS.call(
+        handle, 0, left, top, right - left, bottom - top,
+        SWP_NOZORDER | SWP_FRAMECHANGED
+      )
+
       @fullscreen_saved = nil
     end
 
@@ -274,25 +289,6 @@ module BSOPTS
         set_client_size(handle, width, height)
       end
     end
-
-    def start_settings(font)
-      @settings_font = duplicate_font(font)
-      SceneManager.call(Scene_BSOptions)
-    end
-
-    def duplicate_font(font)
-      copy = Font.new
-      copy.name = font.name
-      copy.size = font.size
-      copy.bold = font.bold
-      copy.italic = font.italic
-      copy.outline = font.outline
-      copy.shadow = font.shadow
-      copy
-    end
-
-    attr_reader :settings_font
-    attr_accessor :return_to_title_options
   end
 end
 
@@ -302,59 +298,69 @@ end
 module Audio
   class << self
     alias_method :bs_options_original_bgm_play, :bgm_play
+
     def bgm_play(filename, volume = 100, pitch = 100, *rest)
       @bs_options_last_bgm = [filename, volume, pitch, rest]
       bs_options_replay_bgm
     end
 
     alias_method :bs_options_original_bgm_stop, :bgm_stop
+
     def bgm_stop
       @bs_options_last_bgm = nil
       bs_options_original_bgm_stop
     end
 
     alias_method :bs_options_original_bgm_fade, :bgm_fade
+
     def bgm_fade(time)
       @bs_options_last_bgm = nil
       bs_options_original_bgm_fade(time)
     end
 
     alias_method :bs_options_original_bgs_play, :bgs_play
+
     def bgs_play(filename, volume = 100, pitch = 100, *rest)
       @bs_options_last_bgs = [filename, volume, pitch, rest]
       bs_options_replay_bgs
     end
 
     alias_method :bs_options_original_bgs_stop, :bgs_stop
+
     def bgs_stop
       @bs_options_last_bgs = nil
       bs_options_original_bgs_stop
     end
 
     alias_method :bs_options_original_bgs_fade, :bgs_fade
+
     def bgs_fade(time)
       @bs_options_last_bgs = nil
       bs_options_original_bgs_fade(time)
     end
 
     alias_method :bs_options_original_me_play, :me_play
+
     def me_play(filename, volume = 100, pitch = 100, *rest)
       bs_options_original_me_play(filename, BSOPTS.scale_volume(volume, :me), pitch, *rest)
     end
 
     alias_method :bs_options_original_se_play, :se_play
+
     def se_play(filename, volume = 100, pitch = 100, *rest)
       bs_options_original_se_play(filename, BSOPTS.scale_volume(volume, :se), pitch, *rest)
     end
 
     def bs_options_replay_bgm
       return unless @bs_options_last_bgm
+
       filename, volume, pitch, rest = @bs_options_last_bgm
       bs_options_original_bgm_play(filename, BSOPTS.scale_volume(volume, :bgm), pitch, *rest)
     end
 
     def bs_options_replay_bgs
       return unless @bs_options_last_bgs
+
       filename, volume, pitch, rest = @bs_options_last_bgs
       bs_options_original_bgs_play(filename, BSOPTS.scale_volume(volume, :bgs), pitch, *rest)
     end
@@ -382,18 +388,17 @@ class Window_BSOptions < Window_Command
 
   def initialize(x, y, font)
     @custom_font = font
-    @layout_ready = false
-
     super(x, y)
   end
 
   def window_width
     calculate_layout(super * 2)
+
     @window_width
   end
 
   def calculate_layout(min_width)
-    return if @layout_ready
+    return if @window_width
 
     bitmap = Bitmap.new(1, 1)
     bitmap.font = @custom_font
@@ -414,7 +419,6 @@ class Window_BSOptions < Window_Command
     fixed_width = standard_padding * 2 + ITEM_PADDING + @label_width + COLUMN_GAP
     @window_width = [min_width, fixed_width + value_width].max
     @value_width = @window_width - fixed_width
-    @layout_ready = true
   end
 
   def make_command_list
@@ -428,16 +432,24 @@ class Window_BSOptions < Window_Command
 
     contents.font = @custom_font
     change_color(normal_color)
-    draw_text(rect.x + ITEM_PADDING, rect.y, @label_width, line_height, command_name(index))
-    draw_text(rect.x + ITEM_PADDING + @label_width + COLUMN_GAP, rect.y,
-              @value_width, line_height, value_text(index), 2)
+    draw_text(
+      rect.x + ITEM_PADDING, rect.y, @label_width, line_height,
+      command_name(index)
+    )
+    draw_text(
+      rect.x + ITEM_PADDING + @label_width + COLUMN_GAP, rect.y,
+      @value_width, line_height, value_text(index), 2
+    )
   end
 
   def value_text(index)
     symbol = @list[index][:symbol]
+
     case symbol
     when :fullscreen
-      BSOPTS::TEXT[BSOPTS.config[:fullscreen] ? "options.display.mode.fullscreen" : "options.display.mode.window"]
+      BSOPTS::TEXT[
+        BSOPTS.config[:fullscreen] ? "options.display.mode.fullscreen" : "options.display.mode.window"
+      ]
     when :resolution
       BSOPTS.resolution_label
     when :always_dash
@@ -479,22 +491,20 @@ class Window_BSOptions < Window_Command
 
   def adjust_value(direction)
     symbol = current_symbol
+
     case symbol
-    when :fullscreen
-      BSOPTS.toggle_fullscreen
-      Sound.play_cursor
+    when :fullscreen, :always_dash
+      BSOPTS.toggle_setting(symbol)
     when :resolution
       BSOPTS.cycle_resolution(direction)
-      Sound.play_cursor
-    when :always_dash
-      BSOPTS.toggle_setting(:always_dash)
-      Sound.play_cursor
     when *VOLUME_KEYS
-      Sound.play_cursor if BSOPTS.change_volume(symbol, direction * 5)
+      return unless BSOPTS.change_volume(symbol, direction * 5)
     else
       return
     end
-    refresh
+
+    Sound.play_cursor
+    redraw_current_item
   end
 end
 
@@ -502,6 +512,8 @@ end
 # Options scene
 #==============================================================================
 class Scene_BSOptions < Scene_Base
+  attr_writer :settings_font
+
   def start
     super
     create_background
@@ -515,9 +527,10 @@ class Scene_BSOptions < Scene_Base
   end
 
   def create_window
-    @window = Window_BSOptions.new(0, 0, BSOPTS.settings_font)
+    @window = Window_BSOptions.new(0, 0, @settings_font)
     @window.x = (Graphics.width - @window.width) / 2
     @window.y = (Graphics.height - @window.height) / 2
+
     @window.set_handler(:cancel, method(:return_scene))
   end
 
@@ -536,26 +549,35 @@ end
 #==============================================================================
 class Window_TitleCommand
   alias_method :bs_options_make_command_list, :make_command_list
+
   def make_command_list
     bs_options_make_command_list
 
     indent = @list.first[:name][/\A */]
-    @list.insert(@list.size - 1,
-                 {:name => indent + BSOPTS::TEXT["options.label.title"], :symbol => :bs_options,
-                  :enabled => true, :ext => nil})
+
+    @list.insert(
+      @list.size - 1,
+      {
+        :name    => indent + BSOPTS::TEXT["options.label.title"],
+        :symbol  => :bs_options,
+        :enabled => true,
+        :ext     => nil
+      }
+    )
   end
 end
 
 class Scene_Base
   def command_bs_options
-    BSOPTS.return_to_title_options = is_a?(Scene_Title)
-
-    BSOPTS.start_settings(@command_window.contents.font)
+    @bs_options_was_open = true
+    SceneManager.call(Scene_BSOptions)
+    SceneManager.scene.settings_font = @command_window.contents.font.clone
   end
 end
 
 class Scene_Title
   alias_method :bs_options_create_command_window, :create_command_window
+
   def create_command_window
     bs_options_create_command_window
 
@@ -563,43 +585,55 @@ class Scene_Title
   end
 
   alias_method :bs_options_start, :start
+
   def start
     bs_options_start
 
     BSOPTS.apply_window
-    if BSOPTS.return_to_title_options
+
+    if @bs_options_was_open
       @command_window.select_symbol(:bs_options)
-      BSOPTS.return_to_title_options = false
+      @bs_options_was_open = false
     end
   end
 end
 
 class Window_MenuCommand
   alias_method :bs_options_make_command_list, :make_command_list
+
   def make_command_list
     bs_options_make_command_list
 
     index = @list.index { |command| command[:symbol] == :save }
 
-    @list.insert(index,
-                 {:name => BSOPTS::TEXT["options.label.menu"], :symbol => :bs_options,
-                  :enabled => true, :ext => nil})
+    @list.insert(
+      index,
+      {
+        :name    => BSOPTS::TEXT["options.label.menu"],
+        :symbol  => :bs_options,
+        :enabled => true,
+        :ext     => nil
+      }
+    )
   end
 end
 
 class Game_Player
   alias_method :bs_options_original_dash_rev?, :dash_rev?
+
   def dash_rev?
     return bs_options_original_dash_rev? unless BSOPTS.config[:always_dash]
     return false if @move_route_forcing
     return false if $game_map.disable_dash?
     return false if vehicle
+
     !Input.press?(:A)
   end
 end
 
 class Scene_Menu
   alias_method :bs_options_create_command_window, :create_command_window
+
   def create_command_window
     bs_options_create_command_window
 
@@ -721,16 +755,19 @@ class Window_BattleLog
 
   def bs_options_record(text)
     return if text.empty? || (text == "-" && bs_options_history.last == "-")
+
     bs_options_history << text
   end
 
   alias_method :bs_options_add_text, :add_text
+
   def add_text(text)
     bs_options_record(text)
     bs_options_add_text(text)
   end
 
   alias_method :bs_options_replace_text, :replace_text
+
   def replace_text(text)
     # The live window reuses one line for successive status effects.
     bs_options_record(text)
@@ -740,6 +777,7 @@ end
 
 class Window_ActorCommand
   alias_method :bs_options_make_command_list, :make_command_list
+
   def make_command_list
     bs_options_make_command_list
     return unless @actor
@@ -789,6 +827,7 @@ end
 
 class Scene_Battle
   alias_method :bs_options_create_all_windows, :create_all_windows
+
   def create_all_windows
     bs_options_create_all_windows
     create_combatlog_window
