@@ -31,9 +31,6 @@ module BSOPTS
   SM_CYSCREEN      = 1
 
   CONFIG_PATH = "Options.ini"
-  @work_area = nil
-  @window_handle = 0
-  @fullscreen_saved = nil
   @return_to_title_options = false
 
   #--------------------------------------------------------------------------
@@ -116,11 +113,13 @@ module BSOPTS
     # Window size
     #------------------------------------------------------------------------
     def work_area
-      return @work_area if @work_area
-
       buffer = [0, 0, 0, 0].pack("l4")
-      Win32::SYSTEM_PARAMETERS_INFO.call(SPI_GETWORKAREA, 0, buffer, 0)
-      @work_area = buffer.unpack("l4")
+
+      if Win32::SYSTEM_PARAMETERS_INFO.call(SPI_GETWORKAREA, 0, buffer, 0) != 0
+        return buffer.unpack("l4")
+      end
+      [0, 0, Win32::GET_SYSTEM_METRICS.call(SM_CXSCREEN),
+             Win32::GET_SYSTEM_METRICS.call(SM_CYSCREEN)]
     end
 
     def resolution_label
@@ -200,6 +199,7 @@ module BSOPTS
       buffer = [0].pack("L")
       Win32::GET_WINDOW_THREAD_PROCESS_ID.call(handle, buffer)
       pid, = buffer.unpack("L")
+
       return false if pid != Win32::GET_CURRENT_PROCESS_ID.call
 
       name = "\0" * 256
@@ -209,7 +209,7 @@ module BSOPTS
     end
 
     def find_window
-      return @window_handle if @window_handle != 0 && process_window?(@window_handle)
+      return @window_handle if @window_handle && process_window?(@window_handle)
 
       [Win32::GET_ACTIVE_WINDOW.call, Win32::GET_FOREGROUND_WINDOW.call].each do |handle|
         if process_window?(handle)
@@ -219,6 +219,7 @@ module BSOPTS
       end
 
       handle = Win32::GET_TOP_WINDOW.call(0)
+
       while handle != 0
         if process_window?(handle)
           @window_handle = handle
@@ -257,10 +258,12 @@ module BSOPTS
         rect = get_rect(Win32::GET_WINDOW_RECT, handle)
         style = Win32::GET_WINDOW_LONG.call(handle, GWL_STYLE)
         exstyle = Win32::GET_WINDOW_LONG.call(handle, GWL_EXSTYLE)
+
         @fullscreen_saved = [style, exstyle, rect]
       end
       Win32::SET_WINDOW_LONG.call(handle, GWL_STYLE, WS_POPUP | WS_VISIBLE)
       Win32::SET_WINDOW_LONG.call(handle, GWL_EXSTYLE, 0)
+
       width = Win32::GET_SYSTEM_METRICS.call(SM_CXSCREEN)
       height = Win32::GET_SYSTEM_METRICS.call(SM_CYSCREEN)
       Win32::SET_WINDOW_POS.call(handle, 0, 0, 0, width, height,
@@ -271,6 +274,7 @@ module BSOPTS
       return if @fullscreen_saved.nil?
 
       style, exstyle, (left, top, right, bottom) = @fullscreen_saved
+
       Win32::SET_WINDOW_LONG.call(handle, GWL_STYLE, style)
       Win32::SET_WINDOW_LONG.call(handle, GWL_EXSTYLE, exstyle)
       Win32::SET_WINDOW_POS.call(handle, 0, left, top,
@@ -281,6 +285,7 @@ module BSOPTS
 
     def apply_window
       handle = find_window
+
       return if handle == 0
 
       if config[:fullscreen]
