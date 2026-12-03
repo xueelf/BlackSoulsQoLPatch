@@ -532,28 +532,19 @@ internal static class Program
         var vocab = scripts.FindByExactTitle("Vocab")
             ?? throw new InvalidDataException(TF("installer.check.script.missing", "Vocab"));
 
-        string code = Regex.Replace(ScriptsFile.DecompressCode(vocab), "#.*$", "", RegexOptions.Multiline);
+        // The translations keep Japanese comments and two untranslated engine errors.
+        string code = Regex.Replace(ScriptsFile.DecompressCode(vocab),
+            @"#.*$|^[ \t]*(?:PlayerPosError|EventOverflow)[ \t]*=.*$", "", RegexOptions.Multiline);
 
-        int kanaCount = Regex.Matches(code, "[\u3040-\u30FF]").Count;
-        int cjkCount = Regex.Matches(code, "[\u4E00-\u9FFF]").Count;
-
-        // Chinese patches may leave a few untranslated Japanese lines.
-        if (Regex.IsMatch(code, "[买卖弃档经验伤败胜闪击护复]"))
-        {
-            return "zh";
-        }
-
-        if (kanaCount > 0 && kanaCount * 2 > cjkCount)
+        if (code.Any(c => c is
+            >= '\u3041' and <= '\u3096' or >= '\u309D' and <= '\u309F' or // Hiragana
+            >= '\u30A1' and <= '\u30FA' or >= '\u30FD' and <= '\u30FF' or // Katakana
+            >= '\u31F0' and <= '\u31FF' or // Katakana phonetic extensions
+            >= '\uFF66' and <= '\uFF6F' or >= '\uFF71' and <= '\uFF9D')) // Halfwidth katakana
         {
             return "ja";
         }
-
-        if (cjkCount > 0)
-        {
-            return "zh";
-        }
-
-        return "en";
+        return code.Any(c => c is >= '\u4E00' and <= '\u9FFF') ? "zh" : "en";
     }
 
     internal static bool IsGameRunning(string gameDir)
