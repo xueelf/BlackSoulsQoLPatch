@@ -159,31 +159,6 @@ module BSOPTS
       save_config
     end
 
-    def battle_log
-      @battle_log ||= []
-    end
-
-    def reset_battle_log
-      @battle_log = []
-    end
-
-    def add_battle_log(text)
-      return if text.empty?
-      return if text == "-" && battle_log.last == "-"
-
-      battle_log << text
-    end
-
-    def replace_battle_log(text)
-      return if text.empty?
-
-      if battle_log.empty?
-        add_battle_log(text)
-      else
-        battle_log[-1] = text
-      end
-    end
-
     def reset
       @config = DEFAULTS.dup
       save_config
@@ -637,8 +612,9 @@ end
 #==============================================================================
 class Window_CombatLog < Window_Selectable
   # item_max is the number of visible rows, not the total battle log size.
-  # @top_line is the index of the first visible line in BSOPTS.battle_log.
-  def initialize
+  # @top_line indexes the first visible line in the battle history.
+  def initialize(history)
+    @history = history
     super(0, 0, Graphics.width, Graphics.height)
     self.z = 300
     self.visible = false
@@ -646,21 +622,18 @@ class Window_CombatLog < Window_Selectable
     refresh
   end
 
-  def battle_log
-    BSOPTS.battle_log
-  end
-
   def visible_line_number
     (height - standard_padding * 2) / item_height
   end
 
   def item_max
-    [battle_log.size, visible_line_number].min
+    [@history.size, visible_line_number].min
   end
 
   def draw_item(index)
-    text = battle_log[@top_line + index]
+    text = @history[@top_line + index]
     rect = item_rect_for_text(index)
+
     if text == "-"
       draw_horz_line(rect.y)
     else
@@ -684,7 +657,7 @@ class Window_CombatLog < Window_Selectable
 
     if @index < item_max - 1
       super
-    elsif @top_line + item_max < battle_log.size
+    elsif @top_line + item_max < @history.size
       scroll_to(@top_line + 1)
     elsif wrap
       @top_line = 0
@@ -701,7 +674,7 @@ class Window_CombatLog < Window_Selectable
     elsif @top_line > 0
       scroll_to(@top_line - 1)
     elsif wrap
-      @top_line = [battle_log.size - item_max, 0].max
+      @top_line = @history.size - item_max
       select(item_max - 1)
       refresh
     end
@@ -717,9 +690,8 @@ class Window_CombatLog < Window_Selectable
 
   def show
     super
-    @top_line = [battle_log.size - visible_line_number, 0].max
-    # Keep row 0 selected when the log is empty, matching Window_ItemList.
-    @index = [item_max - 1, 0].max
+    @top_line = @history.size - item_max
+    select(item_max - 1)
     refresh
     activate
   end
@@ -732,7 +704,8 @@ class Window_CombatLog < Window_Selectable
   private
 
   def scroll_to(top_line)
-    top_line = [[top_line, 0].max, [battle_log.size - item_max, 0].max].min
+    top_line = [[top_line, 0].max, @history.size - item_max].min
+
     return if top_line == @top_line
 
     @top_line = top_line
@@ -742,15 +715,25 @@ class Window_CombatLog < Window_Selectable
 end
 
 class Window_BattleLog
+  def bs_options_history
+    @bs_options_history ||= []
+  end
+
+  def bs_options_record(text)
+    return if text.empty? || (text == "-" && bs_options_history.last == "-")
+    bs_options_history << text
+  end
+
   alias_method :bs_options_add_text, :add_text
   def add_text(text)
-    BSOPTS.add_battle_log(text)
+    bs_options_record(text)
     bs_options_add_text(text)
   end
 
   alias_method :bs_options_replace_text, :replace_text
   def replace_text(text)
-    BSOPTS.replace_battle_log(text)
+    # The live window reuses one line for successive status effects.
+    bs_options_record(text)
     bs_options_replace_text(text)
   end
 end
@@ -766,6 +749,7 @@ class Window_ActorCommand
     # Place the log command before escape.
     log_command = @list.pop
     escape_index = @list.index { |command| command[:symbol] == :escape }
+
     @list.insert(escape_index || @list.length, log_command)
     set_position if BattleCommand_Custom::ACTOR_MODE >= 2
   end
@@ -774,8 +758,9 @@ class Window_ActorCommand
   def custom_visible_line_number
     escape_index = @list.index { |command| command[:symbol] == :escape }
     count = escape_index ? escape_index + 1 : @list.size
-    rows = count / col_max + (count % col_max > 0 ? 1 : 0)
+    rows = (count + col_max - 1) / col_max
     min_rows, max_rows = BattleCommand_Custom::ACTOR_ROW
+
     [[rows, min_rows].max, max_rows].min
   end
 
@@ -786,6 +771,7 @@ class Window_ActorCommand
     @bs_options_cursor_frame = Graphics.frame_count
     index = self.index + 1
     index = 0 if index >= item_max && wrap
+
     select(index) if index < item_max
   end
 
@@ -796,17 +782,12 @@ class Window_ActorCommand
     @bs_options_cursor_frame = Graphics.frame_count
     index = self.index - 1
     index = item_max - 1 if index < 0 && wrap
+
     select(index) if index >= 0
   end
 end
 
 class Scene_Battle
-  alias_method :bs_options_create_log_window, :create_log_window
-  def create_log_window
-    BSOPTS.reset_battle_log
-    bs_options_create_log_window
-  end
-
   alias_method :bs_options_create_all_windows, :create_all_windows
   def create_all_windows
     bs_options_create_all_windows
@@ -815,7 +796,7 @@ class Scene_Battle
   end
 
   def create_combatlog_window
-    @combatlog_window = Window_CombatLog.new
+    @combatlog_window = Window_CombatLog.new(@log_window.bs_options_history)
     @combatlog_window.set_handler(:cancel, method(:close_combatlog))
   end
 
