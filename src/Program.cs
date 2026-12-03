@@ -21,6 +21,7 @@ internal static class Program
     private const string DpiLayer = "HIGHDPIAWARE";
     private const string CompatLayersKey = @"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
     internal static readonly string Version = GetVersion();
+    private const string DpiOwnershipKey = @"Software\BlackSoulsQoLPatch\HighDpi";
     private static Dictionary<string, string> installerText = new();
 
     private static string GetVersion()
@@ -134,7 +135,11 @@ internal static class Program
     }
 
     internal sealed record GameInspection(
-        GameInfo? Game, string? Language, bool? Installed, string? Error, bool CanRecover = false);
+        GameInfo? Game,
+        string? Language,
+        bool? Installed,
+        string? Error,
+        bool CanRecover = false);
 
     private static bool IsMissingOrDamaged(Exception error) =>
         error is FileNotFoundException or EndOfStreamException or InvalidDataException;
@@ -144,13 +149,18 @@ internal static class Program
         GameInfo? game = null;
         bool? installed = null;
         bool archiveTableRead = false;
+
         try
         {
             game = DetectGame(gameDir);
 
             if (game == null)
             {
-                return new(null, null, null, T("installer.gui.no_game") + "\n" + T("installer.gui.no_game_hint"));
+                return new(
+                    null,
+                    null,
+                    null,
+                    T("installer.gui.no_game") + "\n" + T("installer.gui.no_game_hint"));
             }
             using var archive = RgssArchive.Read(archivePath);
 
@@ -158,16 +168,26 @@ internal static class Program
             var scripts = ReadScripts(archive);
 
             installed = FindPatch(scripts, game.Name) >= 0;
-            string? error = scripts.FindByExactTitle("Main") == null ? TF("installer.check.script.missing", "Main") : null;
+            string? error = scripts.FindByExactTitle("Main") == null
+                ? TF("installer.check.script.missing", "Main")
+                : null;
+
             return new(game, LanguageLabel(DetectGameLanguage(scripts)), installed, error);
         }
         catch (Exception ex)
         {
-            if (game != null && !archiveTableRead && IsMissingOrDamaged(ex) && File.Exists(archivePath + BackupSuffix))
+            if (game != null &&
+                !archiveTableRead &&
+                IsMissingOrDamaged(ex) &&
+                File.Exists(archivePath + BackupSuffix))
             {
                 return new(game, null, null, T("installer.uninstall.backup.manual"));
             }
-            return new(game, null, installed, TF("installer.gui.error", ex.Message),
+            return new(
+                game,
+                null,
+                installed,
+                TF("installer.gui.error", ex.Message),
                 CanRecover: archiveTableRead && installed == null && IsMissingOrDamaged(ex));
         }
     }
@@ -191,7 +211,11 @@ internal static class Program
         };
     }
 
-    internal static string? Install(string archivePath, string backupPath, GameInfo game, Action<string>? progress = null)
+    internal static string? Install(
+        string archivePath,
+        string backupPath,
+        GameInfo game,
+        Action<string>? progress = null)
     {
         progress?.Invoke(T("installer.install.reading"));
 
@@ -236,10 +260,12 @@ internal static class Program
         {
             throw new InvalidDataException("Modified Scripts.rvdata2 has an unexpected entry count.");
         }
+
         if (patchedScripts.FindIndexByExactTitle(scriptTitle) != (isUpdate ? existingIndex : mainIndex))
         {
             throw new InvalidDataException("Patch script missing from modified Scripts.rvdata2.");
         }
+
         if (patchedScripts.FindByExactTitle("Main") == null)
         {
             throw new InvalidDataException("Main missing from modified Scripts.rvdata2.");
@@ -259,7 +285,10 @@ internal static class Program
             {
                 var repackedScriptsEntry = repackedArchive.FindEntry(ScriptsPath)
                     ?? throw new InvalidDataException("Data/Scripts.rvdata2 missing from new archive.");
-                if (!repackedArchive.Extract(repackedScriptsEntry).AsSpan().SequenceEqual(patchedScriptsData))
+
+                if (!repackedArchive.Extract(repackedScriptsEntry)
+                    .AsSpan()
+                    .SequenceEqual(patchedScriptsData))
                 {
                     throw new InvalidDataException("New archive verification failed.");
                 }
@@ -275,14 +304,16 @@ internal static class Program
         {
             File.Delete(tempPath);
         }
+        SetHighDpiAware(Path.GetDirectoryName(archivePath)!, install: true);
 
-        AddHighDpiAware(Path.GetDirectoryName(archivePath)!);
         return null;
     }
 
-    private static IEnumerable<(string Name, uint Size, uint Key)> UnmodifiedAssets(IReadOnlyList<ArchiveEntry> entries)
+    private static IEnumerable<(string Name, uint Size, uint Key)> UnmodifiedAssets(
+        IReadOnlyList<ArchiveEntry> entries)
     {
-        return entries.Where(entry => !entry.Name.Equals(ScriptsPath, StringComparison.OrdinalIgnoreCase))
+        return entries
+            .Where(entry => !entry.Name.Equals(ScriptsPath, StringComparison.OrdinalIgnoreCase))
             .OrderBy(entry => entry.Name, StringComparer.Ordinal)
             .Select(entry => (entry.Name, entry.Size, entry.Key));
     }
@@ -308,6 +339,7 @@ internal static class Program
             {
                 return T("installer.check.backup.patched");
             }
+
             if (scripts.FindByExactTitle("Main") == null || scripts.FindByExactTitle("Vocab") == null)
             {
                 return T("installer.check.backup.invalid");
@@ -325,6 +357,7 @@ internal static class Program
     internal static string? Uninstall(string archivePath, string backupPath, GameInfo game)
     {
         IReadOnlyList<ArchiveEntry>? currentEntries = null;
+
         try
         {
             using var current = RgssArchive.Read(archivePath);
@@ -341,17 +374,21 @@ internal static class Program
             // Damaged scripts can be restored when the remaining assets identify the backup.
             if (currentEntries == null)
             {
-                return File.Exists(backupPath) ? T("installer.uninstall.backup.manual")
+                return File.Exists(backupPath)
+                    ? T("installer.uninstall.backup.manual")
                     : TF("installer.uninstall.backup.missing", backupPath);
             }
         }
+
         if (CheckBackup(backupPath, currentEntries) is string error)
         {
             return error;
         }
         File.Move(backupPath, archivePath, overwrite: true);
         string gameDir = Path.GetDirectoryName(archivePath)!;
-        RemoveHighDpiAware(gameDir);
+
+        SetHighDpiAware(gameDir, install: false);
+
         try
         {
             File.Delete(Path.Combine(gameDir, "Options.ini"));
@@ -363,56 +400,61 @@ internal static class Program
         return null;
     }
 
-    private static void AddHighDpiAware(string gameDir)
+    private static void SetHighDpiAware(string gameDir, bool install)
     {
         try
         {
             string exePath = Path.GetFullPath(Path.Combine(gameDir, "Game.exe"));
-            using RegistryKey key = Registry.CurrentUser.CreateSubKey(CompatLayersKey)!;
-            string? value = key.GetValue(exePath) as string;
-            string[] layers = (value ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
-            if (layers.Any(layer => string.Equals(layer, DpiLayer, StringComparison.OrdinalIgnoreCase)))
+            using RegistryKey? owned = install
+                ? Registry.CurrentUser.CreateSubKey(DpiOwnershipKey)
+                : Registry.CurrentUser.OpenSubKey(DpiOwnershipKey, writable: true);
+
+            if (owned == null || (!install && owned.GetValue(exePath) == null))
             {
                 return;
             }
+            using RegistryKey key = Registry.CurrentUser.CreateSubKey(CompatLayersKey);
 
-            string updated = layers.Length == 0
-                ? $"~ {DpiLayer}"
-                : $"{string.Join(' ', layers)} {DpiLayer}";
-            key.SetValue(exePath, updated, RegistryValueKind.String);
-        }
-        catch
-        {
-        }
-    }
+            var layers = (key.GetValue(exePath) as string ?? "")
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .ToList();
 
-    private static void RemoveHighDpiAware(string gameDir)
-    {
-        try
-        {
-            string exePath = Path.GetFullPath(Path.Combine(gameDir, "Game.exe"));
-            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(CompatLayersKey, writable: true);
-            if (key?.GetValue(exePath) is not string value)
+            if (install)
             {
-                return;
-            }
+                if (layers.Contains(DpiLayer, StringComparer.OrdinalIgnoreCase))
+                {
+                    return;
+                }
 
-            string[] layers = value.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .Where(layer => !string.Equals(layer, DpiLayer, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
+                if (layers.Count == 0)
+                {
+                    layers.Add("~");
+                }
+                layers.Add(DpiLayer);
 
-            if (layers is [] or ["~"])
-            {
-                key.DeleteValue(exePath, throwOnMissingValue: false);
+                key.SetValue(exePath, string.Join(' ', layers));
+                owned.SetValue(exePath, 1);
             }
             else
             {
-                key.SetValue(exePath, string.Join(' ', layers), RegistryValueKind.String);
+                layers.RemoveAll(layer => layer.Equals(DpiLayer, StringComparison.OrdinalIgnoreCase));
+
+                if (layers is [] or ["~"])
+                {
+                    key.DeleteValue(exePath, throwOnMissingValue: false);
+                }
+                else
+                {
+                    key.SetValue(exePath, string.Join(' ', layers));
+                }
+                owned.DeleteValue(exePath);
             }
         }
-        catch
+        catch (Exception ex) when (
+            ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
         {
+            // Compatibility flags are optional when the user's registry is restricted.
         }
     }
 
@@ -423,12 +465,14 @@ internal static class Program
         string platform = game.Steam ? "steam" : "dlsite";
 
         gameText["game.options.label.title"] = gameText[$"game.options.label.title.{generation}.{platform}"];
+
         using var reader = new StreamReader(OpenResource("options.rb"), Encoding.UTF8);
         string code = reader.ReadToEnd();
         var builder = new StringBuilder();
 
         builder.AppendLine("module BSOPTS");
         builder.AppendLine("  TEXT = {");
+
         foreach ((string key, string value) in gameText)
         {
             if (key.StartsWith("game.options.label.title.", StringComparison.Ordinal))
@@ -472,12 +516,14 @@ internal static class Program
             return null;
         }
         string suffix = title[GameTitle.Length..].TrimStart();
+
         // Game.ini can contain the Roman numeral II in GBK, Shift-JIS or UTF-8.
         bool sequel = suffix.StartsWith("II", StringComparison.OrdinalIgnoreCase) ||
             suffix.StartsWith("Ⅱ", StringComparison.Ordinal) ||
             suffix.StartsWith("\u00A2\u00F2", StringComparison.Ordinal) ||
             suffix.StartsWith("\u0087\u0055", StringComparison.Ordinal) ||
             suffix.StartsWith("\u00E2\u0085\u00A1", StringComparison.Ordinal);
+
         return new(sequel, File.Exists(Path.Combine(gameDir, "steam_api.dll")));
     }
 
@@ -490,19 +536,23 @@ internal static class Program
 
         int kanaCount = Regex.Matches(code, "[\u3040-\u30FF]").Count;
         int cjkCount = Regex.Matches(code, "[\u4E00-\u9FFF]").Count;
+
         // Chinese patches may leave a few untranslated Japanese lines.
         if (Regex.IsMatch(code, "[买卖弃档经验伤败胜闪击护复]"))
         {
             return "zh";
         }
+
         if (kanaCount > 0 && kanaCount * 2 > cjkCount)
         {
             return "ja";
         }
+
         if (cjkCount > 0)
         {
             return "zh";
         }
+
         return "en";
     }
 
