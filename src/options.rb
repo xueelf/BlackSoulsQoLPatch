@@ -143,10 +143,12 @@ module BSOPTS
     def change_volume(key, delta)
       old_value = config[key]
       new_value = clamp_volume(old_value + delta)
+
       return false if new_value == old_value
 
       config[key] = new_value
       save_config
+
       Audio.bs_options_replay_bgm if key == :bgm
       Audio.bs_options_replay_bgs if key == :bgs
       true
@@ -186,6 +188,7 @@ module BSOPTS
       @config = DEFAULTS.dup
       save_config
       apply_window
+
       Audio.bs_options_replay_bgm
       Audio.bs_options_replay_bgs
     end
@@ -326,31 +329,37 @@ module Audio
     alias_method :bs_options_original_bgm_play, :bgm_play
     def bgm_play(filename, volume = 100, pitch = 100, *rest)
       @bs_options_last_bgm = [filename, volume, pitch, rest]
-      @bs_options_bgm_playing = true
-
-      bs_options_original_bgm_play(filename, BSOPTS.scale_volume(volume, :bgm), pitch, *rest)
+      bs_options_replay_bgm
     end
 
     alias_method :bs_options_original_bgm_stop, :bgm_stop
     def bgm_stop
-      @bs_options_bgm_playing = false
-
+      @bs_options_last_bgm = nil
       bs_options_original_bgm_stop
+    end
+
+    alias_method :bs_options_original_bgm_fade, :bgm_fade
+    def bgm_fade(time)
+      @bs_options_last_bgm = nil
+      bs_options_original_bgm_fade(time)
     end
 
     alias_method :bs_options_original_bgs_play, :bgs_play
     def bgs_play(filename, volume = 100, pitch = 100, *rest)
       @bs_options_last_bgs = [filename, volume, pitch, rest]
-      @bs_options_bgs_playing = true
-
-      bs_options_original_bgs_play(filename, BSOPTS.scale_volume(volume, :bgs), pitch, *rest)
+      bs_options_replay_bgs
     end
 
     alias_method :bs_options_original_bgs_stop, :bgs_stop
     def bgs_stop
-      @bs_options_bgs_playing = false
-
+      @bs_options_last_bgs = nil
       bs_options_original_bgs_stop
+    end
+
+    alias_method :bs_options_original_bgs_fade, :bgs_fade
+    def bgs_fade(time)
+      @bs_options_last_bgs = nil
+      bs_options_original_bgs_fade(time)
     end
 
     alias_method :bs_options_original_me_play, :me_play
@@ -364,18 +373,14 @@ module Audio
     end
 
     def bs_options_replay_bgm
-      return unless @bs_options_bgm_playing
-
+      return unless @bs_options_last_bgm
       filename, volume, pitch, rest = @bs_options_last_bgm
-
       bs_options_original_bgm_play(filename, BSOPTS.scale_volume(volume, :bgm), pitch, *rest)
     end
 
     def bs_options_replay_bgs
-      return unless @bs_options_bgs_playing
-
+      return unless @bs_options_last_bgs
       filename, volume, pitch, rest = @bs_options_last_bgs
-
       bs_options_original_bgs_play(filename, BSOPTS.scale_volume(volume, :bgs), pitch, *rest)
     end
   end
