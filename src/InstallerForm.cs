@@ -63,20 +63,13 @@ internal sealed class InstallerForm : Form
             Padding = Padding.Empty,
         };
 
-        string gameCaption = Program.T("installer.gui.game");
-        string platformCaption = Program.T("installer.gui.platform");
-        string languageCaption = Program.T("installer.gui.language");
-        string statusCaption = Program.T("installer.gui.status");
-        string[] captions = { gameCaption, platformCaption, languageCaption, statusCaption };
-        int captionWidth = captions.Max(caption => TextRenderer.MeasureText(caption, Font).Width) + 4;
-
-        infoTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, captionWidth));
+        infoTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         infoTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
 
-        gameValueLabel = AddInfoRow(infoTable, gameCaption);
-        platformValueLabel = AddInfoRow(infoTable, platformCaption);
-        languageValueLabel = AddInfoRow(infoTable, languageCaption);
-        statusValueLabel = AddInfoRow(infoTable, statusCaption);
+        gameValueLabel = AddInfoRow(infoTable, Program.T("installer.gui.game"));
+        platformValueLabel = AddInfoRow(infoTable, Program.T("installer.gui.platform"));
+        languageValueLabel = AddInfoRow(infoTable, Program.T("installer.gui.language"));
+        statusValueLabel = AddInfoRow(infoTable, Program.T("installer.gui.status"));
         Controls.Add(infoTable);
 
         installButton = new Button
@@ -169,8 +162,8 @@ internal sealed class InstallerForm : Form
             Text = caption,
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
-            Margin = Padding.Empty,
-            AutoSize = false,
+            Margin = new Padding(0, 0, 4, 0),
+            AutoSize = true,
         };
 
         var valueLabel = new Label
@@ -183,6 +176,7 @@ internal sealed class InstallerForm : Form
 
         table.Controls.Add(captionLabel, 0, row);
         table.Controls.Add(valueLabel, 1, row);
+
         return valueLabel;
     }
 
@@ -190,6 +184,7 @@ internal sealed class InstallerForm : Form
     {
         using Stream stream = Program.OpenResource("Cover.png");
         using var image = Image.FromStream(stream);
+
         return new Bitmap(image);
     }
 
@@ -210,7 +205,7 @@ internal sealed class InstallerForm : Form
         };
 
         installButton.Text = Program.T(inspection.Installed == true
-            ? "installer.gui.action.reinstall"
+            ? "installer.gui.action.update"
             : "installer.gui.action.install");
         uninstallButton.Text = Program.T("installer.gui.action.uninstall");
         installButton.Enabled = inspection.Error == null;
@@ -223,6 +218,7 @@ internal sealed class InstallerForm : Form
     private async Task RunOperationAsync(bool install)
     {
         var target = game;
+
         if (busy || target == null)
         {
             return;
@@ -254,6 +250,7 @@ internal sealed class InstallerForm : Form
         UseWaitCursor = true;
 
         string? error;
+
         try
         {
             error = await Task.Run(() => install

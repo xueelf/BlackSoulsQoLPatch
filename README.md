@@ -32,7 +32,7 @@ The patch's in-game language and the program interface language are independent.
 
 1. Exit the game.
 2. Place the exe in the game directory of BLACK SOULS or BLACK SOULS II, alongside `Game.exe` and `Game.rgss3a`.
-3. Double-click the exe and use “Install / Update” or “Uninstall” in the window.
+3. Open the installer and select **Install patch**. If the patch is already installed, select **Update** or **Uninstall patch**.
 
 The first installation backs up the current `Game.rgss3a` as `Game.rgss3a.bsopts.bak`. Patch updates keep this backup. Uninstalling moves the backup back into place, deletes `Options.ini`, and removes the high-DPI setting if this installer added it. Pre-existing high-DPI settings, including those added by older installers, are preserved.
 
