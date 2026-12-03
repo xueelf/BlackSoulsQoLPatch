@@ -1,7 +1,10 @@
 {
   "installer.check.archive": "ゲームファイルが不完全です：Game.rgss3a に Data/Scripts.rvdata2 ファイルがありません。",
-  "installer.check.main": "ゲームスクリプトの構造が不完全です：Main スクリプトが見つかりません。",
+  "installer.check.backup.invalid": "このバックアップは使用できません。",
+  "installer.check.backup.mismatch": "バックアップが現在のゲームファイルと一致しません。",
+  "installer.check.backup.patched": "このバックアップにはすでにパッチが適用されています。",
   "installer.check.running": "ゲームが起動中ですので、ゲームを終了してください。",
+  "installer.check.script.missing": "スクリプト「{0}」が見つかりません。",
   "installer.gui.action.install": "インストール / 更新",
   "installer.gui.action.reinstall": "再インストール / 更新",
   "installer.gui.action.uninstall": "アンインストール",
@@ -27,6 +30,9 @@
   "installer.install.reading": "ゲームアーカイブを読み込んでいます……",
   "installer.install.repack": "Game.rgss3a を再パックしています（約 {0} MB）……",
   "installer.install.update": "インストール済みのパッチを検出したため、更新しています……",
+  "installer.uninstall.backup.manual": "バックアップを照合できません。同じゲームの同じバージョンのものであることを確認し、Game.rgss3a.bsopts.bak を Game.rgss3a としてコピーしてください。",
   "installer.uninstall.backup.missing": "元のバックアップが見つかりません：{0}",
-  "installer.uninstall.done": "元の Game.rgss3a ファイルを復元し、バックアップと Options.ini を削除しました。"
+  "installer.uninstall.done": "元の Game.rgss3a ファイルを復元し、バックアップと Options.ini を削除しました。",
+  "installer.uninstall.options.remaining": "Game.rgss3a を復元しました。Options.ini は手動で削除してください。\n{0}",
+  "installer.uninstall.patch.missing": "現在の Game.rgss3a にはパッチが適用されていません。"
 }

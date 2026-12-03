@@ -1,7 +1,10 @@
 {
   "installer.check.archive": "Game files are incomplete: Data/Scripts.rvdata2 is missing from Game.rgss3a.",
-  "installer.check.main": "The game script structure is incomplete: the Main script is missing.",
+  "installer.check.backup.invalid": "Can't use this backup.",
+  "installer.check.backup.mismatch": "This backup doesn't match the current game files.",
+  "installer.check.backup.patched": "This backup already contains the patch.",
   "installer.check.running": "The game is running, so please exit it first.",
+  "installer.check.script.missing": "The {0} script is missing.",
   "installer.gui.action.install": "Install / Update",
   "installer.gui.action.reinstall": "Reinstall / Update",
   "installer.gui.action.uninstall": "Uninstall",
@@ -27,6 +30,9 @@
   "installer.install.reading": "Reading the game archive...",
   "installer.install.repack": "Repacking Game.rgss3a (about {0} MB)...",
   "installer.install.update": "An installed patch was detected, updating...",
+  "installer.uninstall.backup.manual": "Can't verify the backup. If it belongs to this game version, copy Game.rgss3a.bsopts.bak to Game.rgss3a manually.",
   "installer.uninstall.backup.missing": "Original backup not found: {0}",
-  "installer.uninstall.done": "Restored the original Game.rgss3a file, and deleted the backup and Options.ini."
+  "installer.uninstall.done": "Restored the original Game.rgss3a file, and deleted the backup and Options.ini.",
+  "installer.uninstall.options.remaining": "Restored Game.rgss3a. Delete Options.ini manually to finish cleanup.\n{0}",
+  "installer.uninstall.patch.missing": "Game.rgss3a does not contain the patch."
 }

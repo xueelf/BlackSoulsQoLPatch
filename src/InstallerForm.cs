@@ -22,7 +22,8 @@ internal sealed class InstallerForm : Form
     private readonly ProgressBar progressBar;
     private readonly Font footerFont;
     private readonly Image coverImage;
-    private readonly bool detected;
+
+    private Program.GameInfo? game;
     private bool busy;
 
     public InstallerForm()
@@ -50,6 +51,7 @@ internal sealed class InstallerForm : Form
             BorderStyle = BorderStyle.FixedSingle,
             Image = coverImage,
         };
+
         Controls.Add(coverBox);
 
         var infoTable = new TableLayoutPanel
@@ -60,12 +62,14 @@ internal sealed class InstallerForm : Form
             Margin = Padding.Empty,
             Padding = Padding.Empty,
         };
+
         string gameCaption = Program.T("installer.gui.game");
         string platformCaption = Program.T("installer.gui.platform");
         string languageCaption = Program.T("installer.gui.language");
         string statusCaption = Program.T("installer.gui.status");
         string[] captions = { gameCaption, platformCaption, languageCaption, statusCaption };
         int captionWidth = captions.Max(caption => TextRenderer.MeasureText(caption, Font).Width) + 4;
+
         infoTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, captionWidth));
         infoTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
 
@@ -125,6 +129,7 @@ internal sealed class InstallerForm : Form
             Location = new Point(16, 594),
         };
         int authorStart = authorLink.Text.IndexOf("Yuki", StringComparison.Ordinal);
+
         authorLink.LinkArea = new LinkArea(authorStart, "Yuki".Length);
         authorLink.LinkClicked += (_, _) => OpenUrl(BlogUrl);
         Controls.Add(authorLink);
@@ -137,35 +142,17 @@ internal sealed class InstallerForm : Form
             Font = footerFont,
             LinkBehavior = LinkBehavior.AlwaysUnderline,
         };
+
         versionLink.Location = new Point(
             16 + 388 - TextRenderer.MeasureText(versionText, footerFont).Width,
             594);
         versionLink.LinkClicked += (_, _) => OpenUrl(RepositoryUrl);
         Controls.Add(versionLink);
 
-        var inspection = Program.InspectGame(gameDir, archivePath);
-        detected = inspection.Detected;
-        if (detected)
-        {
-            gameValueLabel.Text = inspection.Name;
-            platformValueLabel.Text = inspection.Platform;
-            languageValueLabel.Text = inspection.Language;
-            UpdateState();
-            messageLabel.Text = Program.T("installer.gui.ready");
-        }
-        else
-        {
-            gameValueLabel.Text = Program.T("installer.gui.not_detected");
-            platformValueLabel.Text = "—";
-            languageValueLabel.Text = "—";
-            statusValueLabel.Text = "—";
-            installButton.Text = Program.T("installer.gui.action.install");
-            uninstallButton.Text = Program.T("installer.gui.action.uninstall");
-            installButton.Enabled = false;
-            uninstallButton.Enabled = false;
-            messageLabel.ForeColor = Color.Firebrick;
-            messageLabel.Text = inspection.Error!;
-        }
+        string? error = UpdateState();
+
+        messageLabel.ForeColor = error == null ? SystemColors.ControlText : Color.Firebrick;
+        messageLabel.Text = error ?? Program.T("installer.gui.ready");
 
         FormClosing += OnFormClosing;
     }
@@ -173,6 +160,7 @@ internal sealed class InstallerForm : Form
     private static Label AddInfoRow(TableLayoutPanel table, string caption)
     {
         int row = table.RowStyles.Count;
+
         table.RowCount = row + 1;
         table.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
 
@@ -184,6 +172,7 @@ internal sealed class InstallerForm : Form
             Margin = Padding.Empty,
             AutoSize = false,
         };
+
         var valueLabel = new Label
         {
             Dock = DockStyle.Fill,
@@ -191,6 +180,7 @@ internal sealed class InstallerForm : Form
             Margin = Padding.Empty,
             AutoSize = false,
         };
+
         table.Controls.Add(captionLabel, 0, row);
         table.Controls.Add(valueLabel, 1, row);
         return valueLabel;
@@ -203,23 +193,37 @@ internal sealed class InstallerForm : Form
         return new Bitmap(image);
     }
 
-    private void UpdateState()
+    private string? UpdateState()
     {
-        bool installed = File.Exists(backupPath);
-        statusValueLabel.Text = Program.T(installed
-            ? "installer.gui.status.installed"
-            : "installer.gui.status.uninstalled");
-        installButton.Text = Program.T(installed
+        var inspection = Program.InspectGame(gameDir, archivePath);
+
+        game = inspection.Game;
+
+        gameValueLabel.Text = game?.Name ?? Program.T("installer.gui.not_detected");
+        platformValueLabel.Text = game == null ? "—" : game.Steam ? "Steam" : "DLsite";
+        languageValueLabel.Text = inspection.Language ?? "—";
+        statusValueLabel.Text = inspection.Installed switch
+        {
+            true => Program.T("installer.gui.status.installed"),
+            false => Program.T("installer.gui.status.uninstalled"),
+            null => "—",
+        };
+
+        installButton.Text = Program.T(inspection.Installed == true
             ? "installer.gui.action.reinstall"
             : "installer.gui.action.install");
         uninstallButton.Text = Program.T("installer.gui.action.uninstall");
-        installButton.Enabled = detected;
-        uninstallButton.Enabled = detected && installed;
+        installButton.Enabled = inspection.Error == null;
+        uninstallButton.Enabled =
+            (inspection.Installed == true || inspection.CanRecover) && File.Exists(backupPath);
+
+        return inspection.Error;
     }
 
     private async Task RunOperationAsync(bool install)
     {
-        if (busy || !detected)
+        var target = game;
+        if (busy || target == null)
         {
             return;
         }
@@ -229,23 +233,23 @@ internal sealed class InstallerForm : Form
             ShowError(Program.T("installer.check.running"));
             return;
         }
-
         busy = true;
         installButton.Enabled = false;
         uninstallButton.Enabled = false;
-        if (install)
-        {
-            installButton.Text = Program.T("installer.gui.installing");
-        }
-        else
-        {
-            uninstallButton.Text = Program.T("installer.gui.uninstalling");
-        }
+
+        string action = Program.T(install
+            ? "installer.gui.installing"
+            : "installer.gui.uninstalling");
+
+        (install ? installButton : uninstallButton).Text = action;
 
         messageLabel.ForeColor = SystemColors.ControlText;
-        messageLabel.Text = Program.T(install
-            ? "installer.gui.installing"
-            : "installer.gui.uninstalling") + Environment.NewLine + Program.T("installer.gui.please_wait");
+        string wait = Environment.NewLine + Program.T("installer.gui.please_wait");
+
+        messageLabel.Text = action + wait;
+        IProgress<string> progress = new Progress<string>(
+            message => messageLabel.Text = message + wait);
+
         progressBar.Visible = true;
         UseWaitCursor = true;
 
@@ -253,18 +257,20 @@ internal sealed class InstallerForm : Form
         try
         {
             error = await Task.Run(() => install
-                ? Program.Install(archivePath, backupPath, ReportProgress)
-                : Program.Uninstall(archivePath, backupPath));
+                ? Program.Install(archivePath, backupPath, target, progress.Report)
+                : Program.Uninstall(archivePath, backupPath, target));
         }
         catch (Exception ex)
         {
             error = Program.TF("installer.gui.error", ex.Message);
         }
-
         busy = false;
         UseWaitCursor = false;
         progressBar.Visible = false;
-        UpdateState();
+
+        string? inspectionError = UpdateState();
+
+        error ??= inspectionError;
 
         if (error == null)
         {
@@ -279,42 +285,11 @@ internal sealed class InstallerForm : Form
         }
     }
 
-    private void ReportProgress(string message)
-    {
-        RunOnUi(() =>
-        {
-            if (!busy)
-            {
-                return;
-            }
-
-            messageLabel.ForeColor = SystemColors.ControlText;
-            messageLabel.Text = message + Environment.NewLine + Program.T("installer.gui.please_wait");
-        });
-    }
-
     private void ShowError(string message)
     {
         messageLabel.ForeColor = Color.Firebrick;
         messageLabel.Text = message;
         MessageBox.Show(message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-    }
-
-    private void RunOnUi(Action action)
-    {
-        if (IsDisposed)
-        {
-            return;
-        }
-
-        if (InvokeRequired)
-        {
-            BeginInvoke(action);
-        }
-        else
-        {
-            action();
-        }
     }
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
@@ -323,7 +298,6 @@ internal sealed class InstallerForm : Form
         {
             return;
         }
-
         e.Cancel = true;
         MessageBox.Show(
             Program.T("installer.gui.busy"),
@@ -351,7 +325,6 @@ internal sealed class InstallerForm : Form
             coverImage.Dispose();
             footerFont.Dispose();
         }
-
         base.Dispose(disposing);
     }
 }

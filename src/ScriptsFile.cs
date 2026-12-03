@@ -4,11 +4,17 @@ using System.Text;
 
 namespace OptionsPatch;
 
-internal sealed record ScriptEntry(int Id, string Title, MarshalString Name, MarshalString Code, int Start);
+internal sealed record ScriptEntry(
+    int Id,
+    string Title,
+    MarshalString Name,
+    MarshalString Code,
+    int Start);
 
 internal sealed class ScriptsFile
 {
     private static ReadOnlySpan<byte> ArrayHeader => "\x04\x08["u8;
+
     private readonly byte[] rawData;
     private readonly int entriesStart;
     private readonly List<ScriptEntry> entries = new();
@@ -72,21 +78,39 @@ internal sealed class ScriptsFile
     }
 
     public int FindIndexByExactTitle(string title) =>
-        entries.FindIndex(entry => string.Equals(entry.Title, title, StringComparison.OrdinalIgnoreCase));
+        entries.FindIndex(entry =>
+            string.Equals(entry.Title, title, StringComparison.OrdinalIgnoreCase));
+
+    private static ZLibStream OpenCode(ScriptEntry entry)
+    {
+        var bytes = entry.Code.Bytes;
+        var input = new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false);
+
+        return new ZLibStream(input, CompressionMode.Decompress);
+    }
 
     public static string DecompressCode(ScriptEntry entry)
     {
-        var bytes = entry.Code.Bytes;
-        using var input = new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false);
-        using var zlib = new ZLibStream(input, CompressionMode.Decompress);
-        using var reader = new StreamReader(zlib, Encoding.UTF8);
+        using var reader = new StreamReader(OpenCode(entry), Encoding.UTF8);
+
         return reader.ReadToEnd();
+    }
+
+    public void ValidateCode()
+    {
+        foreach (var entry in entries)
+        {
+            using var code = OpenCode(entry);
+
+            code.CopyTo(Stream.Null);
+        }
     }
 
     public byte[] Replace(int index, string title, byte[] code)
     {
         var entry = entries[index];
         using var output = new MemoryStream();
+
         // Keep all type tags, ivars and symbol declarations. Other scripts can refer back to them.
         output.Write(rawData.AsSpan(0, entry.Name.LengthOffset));
         MarshalWriter.WriteStringBody(output, Encoding.UTF8.GetBytes(title));
@@ -116,6 +140,7 @@ internal sealed class ScriptsFile
         MarshalWriter.WriteFixnum(output, 3);
         output.WriteByte((byte)'i');
         MarshalWriter.WriteFixnum(output, newId);
+
         // Plain byte strings introduce no symbols that could shift subsequent Marshal symbol links.
         output.WriteByte((byte)'"');
         MarshalWriter.WriteStringBody(output, Encoding.UTF8.GetBytes(title));

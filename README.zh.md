@@ -34,7 +34,7 @@
 2. 将 exe 放到 BLACK SOULS 或 BLACK SOULS II 的游戏目录，与 `Game.exe`、`Game.rgss3a` 同级。
 3. 双击 exe，在窗口里选择「安装 / 更新」或「卸载」。
 
-安装时会将游戏原版 `Game.rgss3a` 备份为 `Game.rgss3a.bsopts.bak`。卸载会恢复原版，删除备份和 `Options.ini` 文件，并移除高 DPI 兼容性设置。
+首次安装会将当前的 `Game.rgss3a` 备份为 `Game.rgss3a.bsopts.bak`。更新补丁时会保留这份备份。卸载时，安装器会用备份还原游戏、删除 `Options.ini`，并移除高 DPI 兼容性设置。
 
 如果未检测到对应游戏，程序窗口会显示错误原因并禁用相关操作按钮。
 

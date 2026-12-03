@@ -1,7 +1,10 @@
 {
   "installer.check.archive": "游戏文件不完整：Game.rgss3a 中缺少 Data/Scripts.rvdata2 文件。",
-  "installer.check.main": "游戏脚本结构不完整：找不到 Main 脚本。",
+  "installer.check.backup.invalid": "这份备份不可用。",
+  "installer.check.backup.mismatch": "备份与当前游戏文件不匹配。",
+  "installer.check.backup.patched": "这份备份已打过补丁。",
   "installer.check.running": "游戏正在运行，请先退出游戏。",
+  "installer.check.script.missing": "找不到脚本 {0}。",
   "installer.gui.action.install": "安装 / 更新",
   "installer.gui.action.reinstall": "重新安装 / 更新",
   "installer.gui.action.uninstall": "卸载",
@@ -27,6 +30,9 @@
   "installer.install.reading": "正在读取游戏档案……",
   "installer.install.repack": "正在重新打包 Game.rgss3a（约 {0} MB）……",
   "installer.install.update": "检测到已安装的补丁，正在更新……",
+  "installer.uninstall.backup.manual": "无法核对备份。请确认备份与当前游戏版本一致，再手动将 Game.rgss3a.bsopts.bak 复制为 Game.rgss3a。",
   "installer.uninstall.backup.missing": "未找到原版备份：{0}",
-  "installer.uninstall.done": "已恢复原版 Game.rgss3a 文件，并删除备份和 Options.ini。"
+  "installer.uninstall.done": "已恢复原版 Game.rgss3a 文件，并删除备份和 Options.ini。",
+  "installer.uninstall.options.remaining": "游戏文件已还原，请手动删除 Options.ini。\n{0}",
+  "installer.uninstall.patch.missing": "当前游戏未安装此补丁。"
 }

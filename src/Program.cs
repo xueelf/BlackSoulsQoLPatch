@@ -18,16 +18,10 @@ internal static class Program
     private const string GameTitle = "BLACK SOULS";
     private const string ScriptsPath = "Data/Scripts.rvdata2";
     internal const string BackupSuffix = ".bsopts.bak";
-    private const string TempSuffix = ".bsopts.tmp";
     private const string DpiLayer = "HIGHDPIAWARE";
     private const string CompatLayersKey = @"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
     internal static readonly string Version = GetVersion();
-    private static int gameGeneration;
-    private static bool isSteam;
-    private static string gameName = "";
-    private static string scriptTitle = "";
-    private static readonly Dictionary<string, string> installerText = new();
-    private static readonly Dictionary<string, string> gameText = new();
+    private static Dictionary<string, string> installerText = new();
 
     private static string GetVersion()
     {
@@ -49,41 +43,28 @@ internal static class Program
     internal static Stream OpenResource(string name)
     {
         var assembly = Assembly.GetExecutingAssembly();
+
         return assembly.GetManifestResourceStream(name)
             ?? throw new InvalidOperationException($"Missing embedded resource: {name}");
     }
 
-    private static void LoadJsonResource(string name, Dictionary<string, string> target)
+    private static Dictionary<string, string> LoadJsonResource(string name)
     {
         using Stream stream = OpenResource(name);
-        using var document = JsonDocument.Parse(stream);
 
-        target.Clear();
-        foreach (JsonProperty property in document.RootElement.EnumerateObject())
-        {
-            target[property.Name] = property.Value.GetString()!;
-        }
+        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream)
+            ?? throw new InvalidDataException($"Missing translations in {name}.");
     }
 
     private static void LoadInstallerLocale()
     {
         string language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+
         if (language != "zh" && language != "ja")
         {
             language = "en";
         }
-
-        LoadJsonResource($"locale.installer.{language}.json", installerText);
-    }
-
-    private static void LoadGameLocale(string language)
-    {
-        LoadJsonResource($"locale.game.{language}.json", gameText);
-
-        string generation = gameGeneration == 1 ? "i" : "ii";
-        string platform = isSteam ? "steam" : "dlsite";
-        gameText["game.options.label.title"] =
-            gameText[$"game.options.label.title.{generation}.{platform}"];
+        installerText = LoadJsonResource($"locale.installer.{language}.json");
     }
 
     [STAThread]
@@ -109,6 +90,7 @@ internal static class Program
         using var mutex = new Mutex(false, mutexName);
 
         bool acquired;
+
         try
         {
             acquired = mutex.WaitOne(0);
@@ -138,59 +120,64 @@ internal static class Program
         }
     }
 
+    internal sealed record GameInfo(bool Sequel, bool Steam)
+    {
+        public string Name => Sequel ? GameTitle + " II" : GameTitle;
+        public string ScriptTitle => Name + " QoL";
+    }
+
     private static int FindPatch(ScriptsFile scripts, string gameName)
     {
         int index = scripts.FindIndexByExactTitle(gameName + " QoL");
+
         return index >= 0 ? index : scripts.FindIndexByExactTitle(gameName + " options");
     }
 
     internal sealed record GameInspection(
-        bool Detected,
-        string Name,
-        string Platform,
-        string Language,
-        string? Error);
+        GameInfo? Game, string? Language, bool? Installed, string? Error, bool CanRecover = false);
+
+    private static bool IsMissingOrDamaged(Exception error) =>
+        error is FileNotFoundException or EndOfStreamException or InvalidDataException;
 
     internal static GameInspection InspectGame(string gameDir, string archivePath)
     {
-        if (!File.Exists(Path.Combine(gameDir, "Game.exe")) ||
-            !File.Exists(archivePath) ||
-            !DetectGame(gameDir))
-        {
-            return new GameInspection(
-                false, "", "", "",
-                T("installer.gui.no_game") + "\n" + T("installer.gui.no_game_hint"));
-        }
-
-        string gameLanguage;
+        GameInfo? game = null;
+        bool? installed = null;
+        bool archiveTableRead = false;
         try
         {
-            gameLanguage = DetectGameLanguage(archivePath);
-            LoadGameLocale(gameLanguage);
+            game = DetectGame(gameDir);
+
+            if (game == null)
+            {
+                return new(null, null, null, T("installer.gui.no_game") + "\n" + T("installer.gui.no_game_hint"));
+            }
+            using var archive = RgssArchive.Read(archivePath);
+
+            archiveTableRead = true;
+            var scripts = ReadScripts(archive);
+
+            installed = FindPatch(scripts, game.Name) >= 0;
+            string? error = scripts.FindByExactTitle("Main") == null ? TF("installer.check.script.missing", "Main") : null;
+            return new(game, LanguageLabel(DetectGameLanguage(scripts)), installed, error);
         }
         catch (Exception ex)
         {
-            return new GameInspection(
-                false, gameName, isSteam ? "Steam" : "DLsite", "",
-                TF("installer.gui.error", ex.Message));
+            if (game != null && !archiveTableRead && IsMissingOrDamaged(ex) && File.Exists(archivePath + BackupSuffix))
+            {
+                return new(game, null, null, T("installer.uninstall.backup.manual"));
+            }
+            return new(game, null, installed, TF("installer.gui.error", ex.Message),
+                CanRecover: archiveTableRead && installed == null && IsMissingOrDamaged(ex));
         }
-
-        return new GameInspection(
-            true,
-            gameName,
-            isSteam ? "Steam" : "DLsite",
-            LanguageLabel(gameLanguage),
-            null);
     }
 
-    private static string DetectGameLanguage(string archivePath)
+    private static ScriptsFile ReadScripts(RgssArchive archive)
     {
-        using var archive = RgssArchive.Read(archivePath);
         var scriptsEntry = archive.FindEntry(ScriptsPath)
             ?? throw new InvalidDataException(T("installer.check.archive"));
 
-        var scripts = ScriptsFile.Read(archive.Extract(scriptsEntry));
-        return DetectGameLanguage(scripts);
+        return ScriptsFile.Read(archive.Extract(scriptsEntry));
     }
 
     private static string LanguageLabel(string language)
@@ -204,29 +191,39 @@ internal static class Program
         };
     }
 
-    internal static string? Install(string archivePath, string backupPath, Action<string>? progress = null)
+    internal static string? Install(string archivePath, string backupPath, GameInfo game, Action<string>? progress = null)
     {
         progress?.Invoke(T("installer.install.reading"));
 
         using var archive = RgssArchive.Read(archivePath);
         var scriptsEntry = archive.FindEntry(ScriptsPath);
+
         if (scriptsEntry == null)
         {
             return T("installer.check.archive");
         }
-
         var scripts = ScriptsFile.Read(archive.Extract(scriptsEntry));
-        int existingIndex = FindPatch(scripts, gameName);
+        int existingIndex = FindPatch(scripts, game.Name);
         int mainIndex = scripts.FindIndexByExactTitle("Main");
+
         if (mainIndex < 0)
         {
-            return T("installer.check.main");
+            return TF("installer.check.script.missing", "Main");
         }
-
         bool isUpdate = existingIndex >= 0;
+
+        if (!isUpdate)
+        {
+            scripts.ValidateCode();
+        }
+        else if (CheckBackup(backupPath, archive.Entries) is string error)
+        {
+            return error;
+        }
         progress?.Invoke(T(isUpdate ? "installer.install.update" : "installer.install.add"));
 
-        byte[] scriptCode = LoadScript();
+        byte[] scriptCode = LoadScript(game, DetectGameLanguage(scripts));
+        string scriptTitle = game.ScriptTitle;
         byte[] patchedScriptsData = isUpdate
             ? scripts.Replace(existingIndex, scriptTitle, scriptCode)
             : scripts.Insert(mainIndex, scriptTitle, scriptCode);
@@ -234,6 +231,7 @@ internal static class Program
         // Verify the modified Marshal stream before touching the archive.
         var patchedScripts = ScriptsFile.Read(patchedScriptsData);
         int expectedCount = scripts.Entries.Count + (isUpdate ? 0 : 1);
+
         if (patchedScripts.Entries.Count != expectedCount)
         {
             throw new InvalidDataException("Modified Scripts.rvdata2 has an unexpected entry count.");
@@ -246,9 +244,7 @@ internal static class Program
         {
             throw new InvalidDataException("Main missing from modified Scripts.rvdata2.");
         }
-
-        string tempPath = archivePath + TempSuffix;
-        File.Delete(tempPath);
+        string tempPath = archivePath + $".{Guid.NewGuid():N}.bsopts.tmp";
 
         try
         {
@@ -269,13 +265,11 @@ internal static class Program
                 }
             }
 
-            if (!File.Exists(backupPath))
+            if (!isUpdate)
             {
                 progress?.Invoke(T("installer.install.backup.start"));
-                File.Copy(archivePath, backupPath, overwrite: false);
             }
-
-            File.Replace(tempPath, archivePath, null);
+            File.Replace(tempPath, archivePath, isUpdate ? null : backupPath);
         }
         finally
         {
@@ -286,20 +280,86 @@ internal static class Program
         return null;
     }
 
-    internal static string? Uninstall(string archivePath, string backupPath)
+    private static IEnumerable<(string Name, uint Size, uint Key)> UnmodifiedAssets(IReadOnlyList<ArchiveEntry> entries)
+    {
+        return entries.Where(entry => !entry.Name.Equals(ScriptsPath, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(entry => entry.Name, StringComparer.Ordinal)
+            .Select(entry => (entry.Name, entry.Size, entry.Key));
+    }
+
+    private static string? CheckBackup(string backupPath, IReadOnlyList<ArchiveEntry> currentEntries)
     {
         if (!File.Exists(backupPath))
         {
             return TF("installer.uninstall.backup.missing", backupPath);
         }
 
-        File.Copy(backupPath, archivePath, overwrite: true);
-        File.Delete(backupPath);
+        try
+        {
+            using var backup = RgssArchive.Read(backupPath);
 
+            if (!UnmodifiedAssets(backup.Entries).SequenceEqual(UnmodifiedAssets(currentEntries)))
+            {
+                return T("installer.check.backup.mismatch");
+            }
+            var scripts = ReadScripts(backup);
+
+            if (FindPatch(scripts, GameTitle) >= 0 || FindPatch(scripts, GameTitle + " II") >= 0)
+            {
+                return T("installer.check.backup.patched");
+            }
+            if (scripts.FindByExactTitle("Main") == null || scripts.FindByExactTitle("Vocab") == null)
+            {
+                return T("installer.check.backup.invalid");
+            }
+            scripts.ValidateCode();
+
+            return null;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or NotSupportedException)
+        {
+            return T("installer.check.backup.invalid");
+        }
+    }
+
+    internal static string? Uninstall(string archivePath, string backupPath, GameInfo game)
+    {
+        IReadOnlyList<ArchiveEntry>? currentEntries = null;
+        try
+        {
+            using var current = RgssArchive.Read(archivePath);
+
+            currentEntries = current.Entries;
+
+            if (FindPatch(ReadScripts(current), game.Name) < 0)
+            {
+                return T("installer.uninstall.patch.missing");
+            }
+        }
+        catch (Exception ex) when (IsMissingOrDamaged(ex))
+        {
+            // Damaged scripts can be restored when the remaining assets identify the backup.
+            if (currentEntries == null)
+            {
+                return File.Exists(backupPath) ? T("installer.uninstall.backup.manual")
+                    : TF("installer.uninstall.backup.missing", backupPath);
+            }
+        }
+        if (CheckBackup(backupPath, currentEntries) is string error)
+        {
+            return error;
+        }
+        File.Move(backupPath, archivePath, overwrite: true);
         string gameDir = Path.GetDirectoryName(archivePath)!;
-        File.Delete(Path.Combine(gameDir, "Options.ini"));
         RemoveHighDpiAware(gameDir);
-
+        try
+        {
+            File.Delete(Path.Combine(gameDir, "Options.ini"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return TF("installer.uninstall.options.remaining", ex.Message);
+        }
         return null;
     }
 
@@ -356,8 +416,13 @@ internal static class Program
         }
     }
 
-    private static byte[] LoadScript()
+    private static byte[] LoadScript(GameInfo game, string language)
     {
+        var gameText = LoadJsonResource($"locale.game.{language}.json");
+        string generation = game.Sequel ? "ii" : "i";
+        string platform = game.Steam ? "steam" : "dlsite";
+
+        gameText["game.options.label.title"] = gameText[$"game.options.label.title.{generation}.{platform}"];
         using var reader = new StreamReader(OpenResource("options.rb"), Encoding.UTF8);
         string code = reader.ReadToEnd();
         var builder = new StringBuilder();
@@ -366,8 +431,7 @@ internal static class Program
         builder.AppendLine("  TEXT = {");
         foreach ((string key, string value) in gameText)
         {
-            if (!key.StartsWith("game.", StringComparison.Ordinal) ||
-                key.StartsWith("game.options.label.title.", StringComparison.Ordinal))
+            if (key.StartsWith("game.options.label.title.", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -381,6 +445,7 @@ internal static class Program
         builder.AppendLine("end");
         builder.AppendLine();
         builder.Append(code);
+
         return Encoding.UTF8.GetBytes(builder.ToString());
     }
 
@@ -389,51 +454,37 @@ internal static class Program
         return value.Replace("\\", "\\\\").Replace("'", "\\'");
     }
 
-    private static bool DetectGame(string gameDir)
+    private static GameInfo? DetectGame(string gameDir)
     {
-        isSteam = File.Exists(Path.Combine(gameDir, "steam_api.dll"));
-
-        const string titlePrefix = "Title=";
         string iniPath = Path.Combine(gameDir, "Game.ini");
-        string? titleLine = File.Exists(iniPath)
-            ? File.ReadLines(iniPath, Encoding.Latin1)
-                .FirstOrDefault(line => line.StartsWith(titlePrefix, StringComparison.OrdinalIgnoreCase))
-            : null;
 
-        if (titleLine != null)
+        if (!File.Exists(iniPath) || !File.Exists(Path.Combine(gameDir, "Game.exe")))
         {
-            string title = titleLine[titlePrefix.Length..].Trim();
-            if (title.StartsWith(GameTitle, StringComparison.OrdinalIgnoreCase))
-            {
-                string suffix = title[GameTitle.Length..].TrimStart();
-
-                // Steam uses ASCII II; the DLsite Chinese build uses GBK full-width II.
-                if (suffix.StartsWith("II", StringComparison.Ordinal) ||
-                    suffix.StartsWith("\u00A2\u00F2", StringComparison.Ordinal))
-                {
-                    SetGame(2);
-                    return true;
-                }
-
-                SetGame(1);
-                return true;
-            }
+            return null;
         }
+        string? title = File.ReadLines(iniPath, Encoding.Latin1)
+            .Select(line => line.Split('=', 2, StringSplitOptions.TrimEntries))
+            .FirstOrDefault(parts => parts.Length == 2 &&
+                parts[0].Equals("Title", StringComparison.OrdinalIgnoreCase))?[1];
 
-        return false;
-    }
-
-    private static void SetGame(int generation)
-    {
-        gameGeneration = generation;
-        gameName = generation == 1 ? GameTitle : GameTitle + " II";
-        scriptTitle = gameName + " QoL";
+        if (title == null || !title.StartsWith(GameTitle, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        string suffix = title[GameTitle.Length..].TrimStart();
+        // Game.ini can contain the Roman numeral II in GBK, Shift-JIS or UTF-8.
+        bool sequel = suffix.StartsWith("II", StringComparison.OrdinalIgnoreCase) ||
+            suffix.StartsWith("Ⅱ", StringComparison.Ordinal) ||
+            suffix.StartsWith("\u00A2\u00F2", StringComparison.Ordinal) ||
+            suffix.StartsWith("\u0087\u0055", StringComparison.Ordinal) ||
+            suffix.StartsWith("\u00E2\u0085\u00A1", StringComparison.Ordinal);
+        return new(sequel, File.Exists(Path.Combine(gameDir, "steam_api.dll")));
     }
 
     private static string DetectGameLanguage(ScriptsFile scripts)
     {
         var vocab = scripts.FindByExactTitle("Vocab")
-            ?? throw new InvalidDataException("Vocab script missing.");
+            ?? throw new InvalidDataException(TF("installer.check.script.missing", "Vocab"));
 
         string code = Regex.Replace(ScriptsFile.DecompressCode(vocab), "#.*$", "", RegexOptions.Multiline);
 
@@ -466,6 +517,7 @@ internal static class Program
                 try
                 {
                     string? path = process.MainModule?.FileName;
+
                     if (path != null &&
                         string.Equals(Path.GetFullPath(path), exePath, StringComparison.OrdinalIgnoreCase))
                     {
