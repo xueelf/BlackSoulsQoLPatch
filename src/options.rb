@@ -30,7 +30,7 @@ module BSOPTS
   SM_CXSCREEN      = 0
   SM_CYSCREEN      = 1
 
-  @config = nil
+  CONFIG_PATH = "Options.ini"
   @work_area = nil
   @window_handle = 0
   @fullscreen_saved = nil
@@ -64,54 +64,41 @@ module BSOPTS
 
     def load_config
       config = DEFAULTS.dup
+      File.open(CONFIG_PATH, "rb") do |file|
+        file.each_line do |line|
+          key, value = line.split("=", 2)
 
-      if File.exist?(config_path)
-        File.open(config_path, "rb") do |file|
-          file.each_line do |line|
-            line = line.strip
-            next if line.empty? || line.start_with?("#")
-
-            key, value = line.split("=", 2)
-
-            case key.strip
-            when "resolution"
-              config[:resolution] = value.strip
-            when "fullscreen"
-              config[:fullscreen] = (value.to_i != 0)
-            when "bgm"
-              config[:bgm] = value.to_i
-            when "bgs"
-              config[:bgs] = value.to_i
-            when "me"
-              config[:me] = value.to_i
-            when "se"
-              config[:se] = value.to_i
-            when "always_dash"
-              config[:always_dash] = (value.to_i != 0)
-            end
+          next unless value
+          key = key.strip
+          value = value.strip
+          case key
+          when "resolution"
+            config[:resolution] = value if RESOLUTIONS.include?(value)
+          when "bgm", "bgs", "me", "se"
+            config[key.to_sym] = clamp_volume(value.to_i) if value =~ /\A[+-]?\d+\z/
+          when "fullscreen", "always_dash"
+            config[key.to_sym] = value.to_i != 0 if value =~ /\A[+-]?\d+\z/
           end
         end
       end
-
+      config
+    rescue Errno::ENOENT
       config
     end
 
     def save_config
-      File.open(config_path, "wb") do |file|
-        file.write("# BLACK SOULS QoL Patch\n")
-        file.write("# This file is re-created automatically.\n")
-        file.write("resolution=#{config[:resolution]}\n")
-        file.write("fullscreen=#{config[:fullscreen] ? 1 : 0}\n")
-        file.write("bgm=#{config[:bgm]}\n")
-        file.write("bgs=#{config[:bgs]}\n")
-        file.write("me=#{config[:me]}\n")
-        file.write("se=#{config[:se]}\n")
-        file.write("always_dash=#{config[:always_dash] ? 1 : 0}\n")
+      temp_path = "#{CONFIG_PATH}.#{$$}.tmp"
+      File.open(temp_path, "wb") do |file|
+        file.puts "# BLACK SOULS QoL Patch"
+        config.each do |key, value|
+          value = 1 if value == true
+          value = 0 if value == false
+          file.puts "#{key}=#{value}"
+        end
       end
-    end
-
-    def config_path
-      "Options.ini"
+      File.rename(temp_path, CONFIG_PATH)
+    ensure
+      File.delete(temp_path) if File.exist?(temp_path)
     end
 
     def clamp_volume(value)
